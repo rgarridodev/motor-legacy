@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGame } from '../game/store';
 import type { NearbyId } from '../game/store';
-import { carBox, distToBox, useLayout } from '../game/layout';
+import { bayDoElevador, carBox, dentro, distToBox, useLayout } from '../game/layout';
 import type { Box } from '../game/layout';
 import { CARS_BY_ID, PROJECT_CAR } from '../game/data';
 import { carDims } from './CarModel';
@@ -31,7 +31,9 @@ export function Player() {
   const armR = useRef<THREE.Mesh>(null);
   const heading = useRef(Math.PI);
   const walkT = useRef(0);
-  const layoutAtual = useRef<string>('padrao');
+  const layoutAtual = useRef<string>('');
+  /** Passagem por onde o mecânico saiu da última área. */
+  const passagemUsada = useRef<string | null>(null);
   const { camera } = useThree();
 
   useEffect(() => {
@@ -55,11 +57,17 @@ export function Player() {
     const g = group.current;
     if (!g) return;
     const state = useGame.getState();
-    const { room: ROOM, bayA: BAY_A, bayB: BAY_B, colliders, interact, entrada, origem } = useLayout.getState().layout;
-    // oficina trocou: volta o mecânico para a entrada
-    if (layoutAtual.current !== origem) {
-      layoutAtual.current = origem;
-      playerPos.set(entrada.x, 0, entrada.z);
+    const layout = useLayout.getState().layout;
+    const { room: ROOM, bayB: BAY_B, colliders, interact, entrada, origem, saidas, chegadas } = layout;
+    // trocou a área ou a oficina: aparece na chegada da passagem usada, ou na entrada
+    if (state.area !== layout.area) return;
+    const chave = `${layout.area}:${origem}`;
+    if (layoutAtual.current !== chave) {
+      layoutAtual.current = chave;
+      const chegada = (passagemUsada.current && chegadas[passagemUsada.current]) || entrada;
+      playerPos.set(chegada.x, 0, chegada.z);
+      passagemUsada.current = null;
+      camera.position.copy(playerPos).add(CAM_OFFSET);
     }
 
     // carros também bloqueiam
@@ -67,17 +75,18 @@ export function Player() {
     const projDims = carDims(PROJECT_CAR);
     const projBox = carBox(BAY_B.x, BAY_B.z, BAY_B.rot, projDims.len, projDims.wid);
     boxes.push(projBox);
-    let clientBox: Box | null = null;
-    if (state.job) {
-      const d = carDims(CARS_BY_ID[state.job.carId]);
-      clientBox = carBox(BAY_A.x, BAY_A.z, BAY_A.rot, d.len, d.wid);
-      boxes.push(clientBox);
-    }
+    const clientes = state.jobs.map((j) => {
+      const bay = bayDoElevador(layout, j.elevador);
+      const d = carDims(CARS_BY_ID[j.carId]);
+      const box = carBox(bay.x, bay.z, bay.rot, d.len, d.wid);
+      boxes.push(box);
+      return { id: j.id, bay, box };
+    });
 
     // movimento
     let mx = 0;
     let mz = 0;
-    if (!state.panel) {
+    if (!state.panel && !state.transicao) {
       if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1;
       if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
@@ -93,6 +102,18 @@ export function Player() {
       const cz = THREE.MathUtils.clamp(nz, ROOM.minZ, ROOM.maxZ);
       if (!hits(cx, playerPos.z, boxes)) playerPos.x = cx;
       if (!hits(playerPos.x, cz, boxes)) playerPos.z = cz;
+
+      // passagem para outra área
+      const saida = saidas.find((sd) => dentro(playerPos.x, playerPos.z, sd.box));
+      if (saida) {
+        if (state.irPara(saida.passagem)) passagemUsada.current = saida.passagem;
+        else {
+          // fechada: dá um passo para trás
+          playerPos.x -= (mx / len) * 1.2;
+          playerPos.z -= (mz / len) * 1.2;
+          keys.clear();
+        }
+      }
 
       const target = Math.atan2(mx, mz);
       let diff = target - heading.current;
@@ -122,12 +143,14 @@ export function Player() {
     camera.lookAt(look);
 
     // o que está perto para interagir
-    let best: { id: NearbyId; d: number; pos: THREE.Vector3 } | null = null;
-    const consider = (id: NearbyId, d: number, pos: THREE.Vector3) => {
-      if (!best || d < best.d) best = { id, d, pos };
+    type Perto = { id: NearbyId; d: number; pos: THREE.Vector3; jobId: number | null };
+    let best: Perto | null = null;
+    const consider = (id: NearbyId, d: number, pos: THREE.Vector3, jobId: number | null = null) => {
+      if (!best || d < best.d) best = { id, d, pos, jobId };
     };
-    if (clientBox && distToBox(playerPos.x, playerPos.z, clientBox) < 1.7) {
-      consider('clientCar', distToBox(playerPos.x, playerPos.z, clientBox), new THREE.Vector3(BAY_A.x, 2.4, BAY_A.z));
+    for (const c of clientes) {
+      const d = distToBox(playerPos.x, playerPos.z, c.box);
+      if (d < 1.7) consider('clientCar', d, new THREE.Vector3(c.bay.x, 2.4, c.bay.z), c.id);
     }
     if (distToBox(playerPos.x, playerPos.z, projBox) < 1.7) {
       consider('projectCar', distToBox(playerPos.x, playerPos.z, projBox), new THREE.Vector3(BAY_B.x, 2.3, BAY_B.z));
@@ -136,8 +159,8 @@ export function Player() {
       const d = Math.hypot(playerPos.x - p.x, playerPos.z - p.z);
       if (d < p.r) consider(p.id, d - 0.5, new THREE.Vector3(p.x, p.markerY, p.z));
     }
-    const found = best as { id: NearbyId; d: number; pos: THREE.Vector3 } | null;
-    state.setNearby(found?.id ?? null);
+    const found = best as Perto | null;
+    state.setNearby(found?.id ?? null, found?.jobId ?? null);
     markerTarget.visible = !!found && !state.panel;
     if (found) markerTarget.pos.copy(found.pos);
   });
@@ -235,3 +258,6 @@ export function InteractMarker() {
     </mesh>
   );
 }
+
+// Depuração no console (só em desenvolvimento): window.player.pos
+if (import.meta.env?.DEV) (window as unknown as { player: object }).player = { pos: playerPos, keys };

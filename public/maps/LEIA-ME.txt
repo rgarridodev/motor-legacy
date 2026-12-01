@@ -11,7 +11,9 @@ Ponto de partida: abra o jogo com ?exportar no fim do endereço
 O arquivo baixado já vem com todos os marcadores e caixas de colisão.
 
 Marcadores (objetos com estes nomes; maiúsculas e sufixos como ".001" tanto faz):
-  piso          o chão: define até onde o mecânico anda
+  limite        caixa que define até onde o mecânico anda (rua e calçada incluídas).
+                Se faltar, vale o piso, como antes.
+  piso          o chão
   entrada       onde o mecânico aparece
   elevador      onde o carro do cliente para (a seta aponta para onde o carro aponta)
   porta         de onde o carro do cliente vem entrando
@@ -19,7 +21,18 @@ Marcadores (objetos com estes nomes; maiúsculas e sufixos como ".001" tanto faz
   computador    loja de peças
   prateleira    estoque de peças
   ponto         relógio de ponto (encerrar o dia)
-  colisao-...   caixas onde ninguém anda (ex.: colisao-bancada). Ficam invisíveis no jogo.
+  colisao-...   caixas onde ninguém anda (ex.: colisao-bancada, e também as paredes).
+                Ficam invisíveis no jogo. Deixe o vão da porta sem caixa.
+
+Opcionais:
+  elevador-2    2º e 3º elevadores (a oficina ganha ao crescer). Use hífen, não "_2".
+  elevador-3
+  cama          onde fica a cama, no quarto dos fundos
+
+Passagens para outras áreas (o mundo é dividido em áreas: oficina, bairro...):
+  saida-<passagem>    caixa no chão; entrar nela leva para a outra área.
+                      Passagens de hoje: oficina-oeste e oficina-leste (pontas da rua).
+  chegada-<passagem>  onde o mecânico aparece quando volta por essa passagem.
 
 Escala: metros, chão na altura 0. Um carro tem uns 4,5 m; uma pessoa, 1,8 m.
 A câmera olha de cima, vindo da frente (+z), então paredes na frente da oficina

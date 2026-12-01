@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   useGame, fmtMoney, fmtClock, fmtDuration, inspectTime, replaceTime, SCAN_LEVEL, SCAN_TIME, DAY_END,
-  calcOrcamento, precoPeca, tituloHonra,
+  calcOrcamento, precoPeca, tituloHonra, jobAtual,
 } from '../game/store';
 import type { Cobranca } from '../game/store';
 import {
@@ -96,7 +96,7 @@ function IntroPanel() {
 // ------------------------------------------------------------ Serviço do cliente
 
 function JobPanel() {
-  const job = useGame((s) => s.job);
+  const job = useGame(jobAtual);
   const skills = useGame((s) => s.skills);
   const inventory = useGame((s) => s.inventory);
   const minutes = useGame((s) => s.minutes);
@@ -178,10 +178,10 @@ function EntregaPanel() {
   const s = useGame();
   const [cobranca, setCobranca] = useState<Cobranca>('justa');
   const [declarar, setDeclarar] = useState(true);
-  const job = s.job;
+  const job = jobAtual(s);
   if (!job) return null;
   const m = MORADORES_BY_ID[job.moradorId];
-  const orc = calcOrcamento(s, cobranca, declarar);
+  const orc = calcOrcamento(job, s, cobranca, declarar);
   const ruinsNaoTrocadas = PARTS.filter((p) => job.revealed[p.id] && job.cond[p.id] < 50 && !job.replaced.some((r) => r.partId === p.id));
 
   const opcoes: { id: Cobranca; titulo: string; desc: string }[] = [
@@ -557,7 +557,12 @@ function SummaryPanel() {
         <Stat label="Caixa" value={fmtMoney(s.money)} />
         <Stat label="Reputação" value={`${s.reputation}/100`} />
         <HonraBar honra={s.honra} />
-        {s.job && <p className="hint">O carro de {MORADORES_BY_ID[s.job.moradorId].nome} dorme na oficina e continua amanhã.</p>}
+        {s.jobs.length > 0 && (
+          <p className="hint">
+            {s.jobs.length === 1 ? 'O carro' : 'Os carros'} de {s.jobs.map((j) => MORADORES_BY_ID[j.moradorId].nome).join(' e ')}
+            {s.jobs.length === 1 ? ' dorme' : ' dormem'} na oficina e {s.jobs.length === 1 ? 'continua' : 'continuam'} amanhã.
+          </p>
+        )}
       </div>
       <div className="summary-actions">
         {cedo && <button className="btn btn-ghost" onClick={() => useGame.setState({ panel: null })}>Voltar ao trabalho</button>}

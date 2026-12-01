@@ -33,6 +33,7 @@ const ATALHOS: Record<string, PanelId> = { KeyH: 'skills', KeyC: 'cidade', KeyJ:
 
 export default function App() {
   const mode = useGame((s) => s.mode);
+  const transicao = useGame((s) => s.transicao);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -69,6 +70,7 @@ export default function App() {
         </>
       )}
       {mode === 'oficina' && <BotaoExportar />}
+      <div className={`fade ${transicao ? 'on' : ''}`} />
       <MemoriaPopup />
       <Toasts />
     </div>

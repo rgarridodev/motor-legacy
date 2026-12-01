@@ -18,10 +18,12 @@ export function Hud() {
   const skills = useGame((s) => s.skills);
   const nearby = useGame((s) => s.nearby);
   const panel = useGame((s) => s.panel);
-  const job = useGame((s) => s.job);
+  const jobs = useGame((s) => s.jobs);
+  const nearbyJob = useGame((s) => s.nearbyJob);
   const novas = useGame((s) => s.memorias.length);
   const openPanel = useGame((s) => s.openPanel);
-  const carName = job ? CARS_BY_ID[job.carId].nome : null;
+  const perto = jobs.find((j) => j.id === nearbyJob);
+  const carName = perto ? CARS_BY_ID[perto.carId].nome : null;
   const prompt = promptFor(nearby, carName);
   const late = minute >= DAY_END - 60;
 
@@ -41,12 +43,12 @@ export function Hud() {
           <div className="rep-bar"><span style={{ width: `${rep}%` }} /></div>
           <div className={`hud-honra ${honra <= -20 ? 'bad' : honra >= 20 ? 'good' : ''}`}>{tituloHonra(honra)}</div>
         </div>
-        {job && (
-          <div className="hud-card hud-job">
-            <div className="hud-label">No elevador{job.garantia ? ' · garantia' : ''}</div>
-            <div className="hud-jobname">{carName} · {MORADORES_BY_ID[job.moradorId].nome}</div>
+        {[...jobs].sort((a, b) => a.elevador - b.elevador).map((job) => (
+          <div key={job.id} className="hud-card hud-job">
+            <div className="hud-label">{jobs.length > 1 ? `Elevador ${job.elevador + 1}` : 'No elevador'}{job.garantia ? ' · garantia' : ''}</div>
+            <div className="hud-jobname">{CARS_BY_ID[job.carId].nome} · {MORADORES_BY_ID[job.moradorId].nome}</div>
           </div>
-        )}
+        ))}
       </div>
 
       <div className="hud-right">

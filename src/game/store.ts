@@ -6,13 +6,18 @@ import type { SkillId } from './data';
 import { MORADORES, MORADORES_BY_ID, coracoes, temBeneficio } from './moradores';
 import { MEMORIA_DA_RESTAURACAO } from './historia';
 import { CORRIDAS_BY_ID } from './corridas';
+import { useLayout } from './layout';
+import { AREAS, destinoDa } from './areas';
 
 export const DAY_START = 8 * 60;
 export const DAY_END = 18 * 60;
 const LAST_CLIENT = 17 * 60;
 /** Minutos de jogo por segundo real. */
 const TIME_SCALE = 1;
-const SAVE_KEY = 'motor-legacy-save-v2';
+const SAVE_KEY = 'motor-legacy-save-v3';
+/** Save antigo: é lido uma vez, migrado e fica guardado como cópia. */
+const SAVE_KEY_V2 = 'motor-legacy-save-v2';
+const SAVE_VERSION = 3;
 
 export type PanelId =
   | 'intro' | 'job' | 'entrega' | 'shop' | 'project' | 'skills' | 'summary' | 'diario' | 'cidade' | 'racha';
@@ -22,6 +27,8 @@ export type Cobranca = 'justa' | 'cortesia' | 'carregada';
 
 export interface Job {
   id: number;
+  /** Em qual elevador o carro está (0 = o primeiro). */
+  elevador: number;
   moradorId: string;
   carId: string;
   queixa: string;
@@ -42,6 +49,7 @@ interface Retorno { moradorId: string; partId: string; dia: number; declarada: b
 export interface Toast { id: number; text: string; kind: 'info' | 'good' | 'bad' | 'level' }
 
 interface SaveData {
+  versao: number;
   day: number;
   minutes: number;
   money: number;
@@ -50,7 +58,12 @@ interface SaveData {
   honra: number;
   skills: Record<SkillId, { level: number; xp: number }>;
   inventory: Record<string, { o: number; p: number }>;
-  job: Job | null;
+  /** Carros de clientes na oficina, um por elevador. */
+  jobs: Job[];
+  /** Quantos elevadores a oficina tem liberados. */
+  elevadores: number;
+  /** Área onde o mecânico está. */
+  area: string;
   jobCounter: number;
   lastMorador: string | null;
   nextClientAt: number;
@@ -70,10 +83,17 @@ interface GameState extends SaveData {
   corridaId: string | null;
   panel: PanelId | null;
   nearby: NearbyId | null;
+  /** Carro de cliente mais perto (quando nearby = 'clientCar'). */
+  nearbyJob: number | null;
+  /** Serviço aberto no painel. */
+  jobAberto: number | null;
+  /** Tela escurecendo para trocar de área. */
+  transicao: boolean;
   toasts: Toast[];
   memoriaFila: string[];
   tick: (dt: number) => void;
-  setNearby: (n: NearbyId | null) => void;
+  setNearby: (n: NearbyId | null, jobId?: number | null) => void;
+  irPara: (passagem: string) => boolean;
   openPanel: (p: PanelId) => void;
   closePanel: () => void;
   interact: () => void;
@@ -94,6 +114,7 @@ interface GameState extends SaveData {
 }
 
 const defaults = (): SaveData => ({
+  versao: SAVE_VERSION,
   day: 1,
   minutes: DAY_START,
   money: 800,
@@ -103,7 +124,9 @@ const defaults = (): SaveData => ({
   inventory: {
     oleo: { o: 2, p: 0 }, velas: { o: 1, p: 1 }, filtro_ar: { o: 1, p: 0 }, pastilhas: { o: 1, p: 1 }, lampadas: { o: 2, p: 0 },
   },
-  job: null,
+  jobs: [],
+  elevadores: 1,
+  area: 'oficina',
   jobCounter: 0,
   lastMorador: null,
   nextClientAt: DAY_START + 10,
@@ -118,18 +141,35 @@ const defaults = (): SaveData => ({
   introSeen: false,
 });
 
+/** Save v2 tinha um carro só (job). Vira a lista jobs, no 1º elevador. */
+type SaveV2 = Partial<Omit<SaveData, 'jobs'>> & { job?: Omit<Job, 'elevador'> | null };
+// Fase 4: quando a preparação mudar, entra aqui a migração v3 → v4 (upgrades antigos viram dinheiro).
+function migrarV2(v2: SaveV2): Partial<SaveData> {
+  const { job, ...resto } = v2;
+  return { ...resto, versao: SAVE_VERSION, jobs: job ? [{ ...job, elevador: 0 }] : [] };
+}
+
 function load(): SaveData {
   const base = defaults();
   try {
+    let data: Partial<SaveData> | null = null;
     const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return base;
-    const data = JSON.parse(raw) as Partial<SaveData>;
-    return {
+    if (raw) data = JSON.parse(raw) as Partial<SaveData>;
+    else {
+      const rawV2 = localStorage.getItem(SAVE_KEY_V2);
+      if (rawV2) data = migrarV2(JSON.parse(rawV2) as SaveV2);
+    }
+    if (!data) return base;
+    const merged: SaveData = {
       ...base, ...data,
+      versao: SAVE_VERSION,
       skills: { ...base.skills, ...data.skills },
       project: { ...base.project, ...data.project },
       amizade: { ...base.amizade, ...data.amizade },
     };
+    // área que deixou de existir ou fechou: volta para a oficina
+    if (!AREAS[merged.area]?.aberta) merged.area = 'oficina';
+    return merged;
   } catch {
     return base;
   }
@@ -137,7 +177,7 @@ function load(): SaveData {
 
 function persist(s: SaveData) {
   const keys: (keyof SaveData)[] = [
-    'day', 'minutes', 'money', 'reputation', 'honra', 'skills', 'inventory', 'job', 'jobCounter', 'lastMorador',
+    'versao', 'day', 'minutes', 'money', 'reputation', 'honra', 'skills', 'inventory', 'jobs', 'elevadores', 'area', 'jobCounter', 'lastMorador',
     'nextClientAt', 'project', 'amizade', 'memorias', 'retornos', 'vitorias', 'corridaFeitaHoje', 'dayStats', 'avisos', 'introSeen',
   ];
   const data = Object.fromEntries(keys.map((k) => [k, s[k]]));
@@ -194,9 +234,21 @@ export interface Orcamento {
   desnecessarias: number;
 }
 
+/** Serviço aberto no painel (ou null). */
+export const jobAtual = (s: Pick<GameState, 'jobs' | 'jobAberto'>) => s.jobs.find((j) => j.id === s.jobAberto) ?? null;
+
+/** Elevadores que existem no layout e já foram liberados. */
+export const elevadoresAtivos = (s: Pick<SaveData, 'elevadores'>) =>
+  Math.min(s.elevadores, useLayout.getState().layout.elevadores.length || 1);
+
+/** Primeiro elevador livre, ou -1. */
+export function elevadorLivre(s: Pick<SaveData, 'elevadores' | 'jobs'>) {
+  for (let i = 0; i < elevadoresAtivos(s); i++) if (!s.jobs.some((j) => j.elevador === i)) return i;
+  return -1;
+}
+
 /** Calcula a conta do cliente (usada na tela de entrega e na hora de cobrar). */
-export function calcOrcamento(s: Pick<SaveData, 'job' | 'reputation' | 'honra'>, cobranca: Cobranca, declarar: boolean): Orcamento {
-  const job = s.job!;
+export function calcOrcamento(job: Job, s: Pick<SaveData, 'reputation' | 'honra'>, cobranca: Cobranca, declarar: boolean): Orcamento {
   const linhas: Orcamento['linhas'] = [];
   const resolvido = job.faults.every((f) => job.replaced.some((r) => r.partId === f));
   let desnecessarias = 0;
@@ -286,7 +338,18 @@ export const useGame = create<GameState>((set, get) => {
 
   const proximoIntervalo = () => (temBeneficio(get().amizade, 'indicacao') ? rand(10, 25) : rand(20, 50));
 
-  const newJob = (): Job => {
+  /** Altera o serviço aberto no painel. */
+  const mudarJob = (fn: (j: Job) => Job) => set((st) => ({ jobs: st.jobs.map((j) => (j.id === st.jobAberto ? fn(j) : j)) }));
+
+  /** Tira o serviço da oficina; o próximo cliente não chega colado. */
+  const removerJob = (id: number) => set((st) => ({
+    jobs: st.jobs.filter((j) => j.id !== id),
+    jobAberto: null,
+    nextClientAt: Math.max(st.nextClientAt, st.minutes + rand(5, 15)),
+    panel: null,
+  }));
+
+  const newJob = (elevador: number): Job => {
     const s = get();
     const retorno = s.retornos.find((r) => r.dia <= s.day);
     if (retorno) {
@@ -303,7 +366,7 @@ export const useGame = create<GameState>((set, get) => {
       const cond: Record<string, number> = {};
       for (const p of PARTS) cond[p.id] = p.id === part.id ? Math.round(rand(3, 15)) : Math.round(rand(55, 100));
       return {
-        id: s.jobCounter + 1, moradorId: m.id, carId: m.carId, garantia: true,
+        id: s.jobCounter + 1, elevador, moradorId: m.id, carId: m.carId, garantia: true,
         queixa: `${cap(part.nome.toLowerCase())} que você colocou já deu problema de novo.`,
         fala: retorno.declarada ? 'Você avisou que era paralela, né... mas já quebrou.' : pick(m.bravo),
         faults: [part.id], cond, original: { ...cond }, revealed: {}, replaced: [],
@@ -326,10 +389,13 @@ export const useGame = create<GameState>((set, get) => {
       frases.length === 1 ? `${cap(frases[0])}.`
       : frases.length === 2 ? `${cap(frases[0])}. E também ${frases[1]}.`
       : `${cap(frases[0])}, ${frases[1]}. E ainda ${frases[2]}.`;
-    const m = pick(MORADORES.filter((x) => x.id !== s.lastMorador));
+    // quem já está com o carro na oficina não chega de novo
+    const ocupados = new Set(s.jobs.map((j) => j.moradorId));
+    const livres = MORADORES.filter((x) => x.id !== s.lastMorador && !ocupados.has(x.id));
+    const m = pick(livres.length ? livres : MORADORES.filter((x) => x.id !== s.lastMorador));
     const fala = pick(coracoes(s.amizade[m.id] ?? 0) >= 3 ? m.amigo : m.chegada);
     return {
-      id: s.jobCounter + 1, moradorId: m.id, carId: m.carId, garantia: false, queixa, fala,
+      id: s.jobCounter + 1, elevador, moradorId: m.id, carId: m.carId, garantia: false, queixa, fala,
       faults, cond, original: { ...cond }, revealed: {}, replaced: [],
     };
   };
@@ -340,6 +406,9 @@ export const useGame = create<GameState>((set, get) => {
     corridaId: null,
     panel: null,
     nearby: null,
+    nearbyJob: null,
+    jobAberto: null,
+    transicao: false,
     toasts: [],
     memoriaFila: [],
     toast,
@@ -348,9 +417,10 @@ export const useGame = create<GameState>((set, get) => {
       const s = get();
       if (s.panel !== null || s.mode !== 'oficina' || s.memoriaFila.length) return;
       const minutes = s.minutes + dt * TIME_SCALE;
-      if (!s.job && minutes >= s.nextClientAt && minutes < LAST_CLIENT) {
-        const job = newJob();
-        set({ minutes, job, jobCounter: job.id, lastMorador: job.moradorId });
+      const livre = elevadorLivre(s);
+      if (livre >= 0 && minutes >= s.nextClientAt && minutes < LAST_CLIENT) {
+        const job = newJob(livre);
+        set({ minutes, jobs: [...get().jobs, job], jobCounter: job.id, lastMorador: job.moradorId, nextClientAt: minutes + proximoIntervalo() });
         toast(`${MORADORES_BY_ID[job.moradorId].nome} chegou com o carro.`);
         save();
         return;
@@ -362,7 +432,26 @@ export const useGame = create<GameState>((set, get) => {
       set({ minutes });
     },
 
-    setNearby: (n) => { if (get().nearby !== n) set({ nearby: n }); },
+    setNearby: (n, jobId = null) => {
+      const s = get();
+      if (s.nearby !== n || s.nearbyJob !== jobId) set({ nearby: n, nearbyJob: jobId });
+    },
+
+    irPara: (passagem) => {
+      const s = get();
+      const destino = destinoDa(passagem, s.area);
+      if (!destino || !AREAS[destino]?.aberta) {
+        toast('A rua continua, mas o bairro ainda não abriu.');
+        return false;
+      }
+      set({ transicao: true });
+      setTimeout(() => {
+        set({ area: destino, nearby: null, nearbyJob: null });
+        save();
+        setTimeout(() => set({ transicao: false }), 250);
+      }, 350);
+      return true;
+    },
     openPanel: (p) => set({ panel: p }),
     closePanel: () => {
       const s = get();
@@ -370,7 +459,7 @@ export const useGame = create<GameState>((set, get) => {
       if (s.panel === 'intro') set({ introSeen: true });
       if (s.panel === 'entrega') { set({ panel: 'job' }); return; }
       if (s.panel === 'racha') { set({ panel: 'summary' }); return; }
-      set({ panel: null });
+      set({ panel: null, jobAberto: null });
       save();
     },
 
@@ -379,7 +468,7 @@ export const useGame = create<GameState>((set, get) => {
       if (s.panel || s.mode !== 'oficina') return;
       switch (s.nearby) {
         case 'clientCar':
-          if (s.job) set({ panel: 'job' });
+          if (s.jobs.some((j) => j.id === s.nearbyJob)) set({ panel: 'job', jobAberto: s.nearbyJob });
           else toast('Nenhum cliente no elevador agora.');
           break;
         case 'projectCar': set({ panel: 'project' }); break;
@@ -391,48 +480,49 @@ export const useGame = create<GameState>((set, get) => {
 
     inspect: (partId) => {
       const s = get();
-      if (!s.job || s.job.revealed[partId]) return;
+      const job = jobAtual(s);
+      if (!job || job.revealed[partId]) return;
       const part = PARTS_BY_ID[partId];
       spend(inspectTime(s.skills[part.skill].level));
-      set({ job: { ...s.job, revealed: { ...s.job.revealed, [partId]: true } } });
+      mudarJob((j) => ({ ...j, revealed: { ...j.revealed, [partId]: true } }));
       addXp(part.skill, 2);
     },
 
     scan: () => {
       const s = get();
-      if (!s.job || s.skills.eletrica.level < SCAN_LEVEL) return;
-      const revealed = { ...s.job.revealed };
+      const job = jobAtual(s);
+      if (!job || s.skills.eletrica.level < SCAN_LEVEL) return;
+      const revealed = { ...job.revealed };
       for (const p of PARTS) if (p.skill === 'eletrica' && s.skills.eletrica.level >= p.minLevel) revealed[p.id] = true;
       spend(SCAN_TIME);
-      set({ job: { ...s.job, revealed } });
+      mudarJob((j) => ({ ...j, revealed }));
       addXp('eletrica', 4);
     },
 
     replace: (partId, q) => {
       const s = get();
-      if (!s.job || s.job.replaced.some((r) => r.partId === partId)) return;
+      const job = jobAtual(s);
+      if (!job || job.replaced.some((r) => r.partId === partId)) return;
       const stock = s.inventory[partId] ?? { o: 0, p: 0 };
       if (stock[q] <= 0) { toast('Sem essa peça no estoque. Compre no computador.', 'bad'); return; }
       const part = PARTS_BY_ID[partId];
       spend(replaceTime(part.tempo, s.skills[part.skill].level));
-      set({
-        inventory: { ...s.inventory, [partId]: { ...stock, [q]: stock[q] - 1 } },
-        job: {
-          ...s.job,
-          cond: { ...s.job.cond, [partId]: q === 'o' ? 100 : 85 },
-          revealed: { ...s.job.revealed, [partId]: true },
-          replaced: [...s.job.replaced, { partId, q }],
-        },
-      });
-      addXp(part.skill, s.job.original[partId] < 50 ? part.xp : 3);
+      set({ inventory: { ...s.inventory, [partId]: { ...stock, [q]: stock[q] - 1 } } });
+      mudarJob((j) => ({
+        ...j,
+        cond: { ...j.cond, [partId]: q === 'o' ? 100 : 85 },
+        revealed: { ...j.revealed, [partId]: true },
+        replaced: [...j.replaced, { partId, q }],
+      }));
+      addXp(part.skill, job.original[partId] < 50 ? part.xp : 3);
     },
 
     entregar: (cobranca, declarar) => {
       const s = get();
-      const job = s.job;
+      const job = jobAtual(s);
       if (!job) return;
       const m = MORADORES_BY_ID[job.moradorId];
-      const orc = calcOrcamento(s, cobranca, declarar);
+      const orc = calcOrcamento(job, s, cobranca, declarar);
       let valor = orc.total;
       let descoberto = false;
 
@@ -444,7 +534,7 @@ export const useGame = create<GameState>((set, get) => {
           mudarHonra(-8);
           if (Math.random() < CHANCE_DESCOBRIR) {
             descoberto = true;
-            valor = calcOrcamento(get(), 'justa', declarar).total;
+            valor = calcOrcamento(job, get(), 'justa', declarar).total;
             mudarAmizade(m.id, -15);
             set((st) => ({ reputation: Math.max(0, st.reputation - 5) }));
             toast(`${m.nome}: “Esse serviço aí eu não pedi!” Pegou mal.`, 'bad');
@@ -480,20 +570,20 @@ export const useGame = create<GameState>((set, get) => {
       const after = get();
       set({
         money: after.money + valor,
-        job: null,
         retornos,
-        nextClientAt: after.minutes + proximoIntervalo(),
         dayStats: { ...after.dayStats, ganho: after.dayStats.ganho + valor, servicos: after.dayStats.servicos + 1 },
-        panel: null,
       });
+      removerJob(job.id);
       save();
     },
 
     refuse: () => {
       const s = get();
-      if (!s.job) return;
-      mudarAmizade(s.job.moradorId, -4);
-      set({ job: null, reputation: Math.max(0, s.reputation - 2), nextClientAt: s.minutes + proximoIntervalo(), panel: null });
+      const job = jobAtual(s);
+      if (!job) return;
+      mudarAmizade(job.moradorId, -4);
+      set({ reputation: Math.max(0, s.reputation - 2) });
+      removerJob(job.id);
       toast('Serviço recusado. A reputação caiu um pouco.', 'bad');
       save();
     },
@@ -561,7 +651,7 @@ export const useGame = create<GameState>((set, get) => {
       set({
         day: s.day + 1,
         minutes: DAY_START,
-        nextClientAt: s.job ? s.nextClientAt : DAY_START + 10,
+        nextClientAt: DAY_START + 10,
         dayStats: { ganho: 0, gasto: 0, servicos: 0, xp: 0 },
         corridaFeitaHoje: false,
         avisos,
@@ -606,8 +696,8 @@ export const useGame = create<GameState>((set, get) => {
     },
 
     resetGame: () => {
-      try { localStorage.removeItem(SAVE_KEY); } catch { /* ignora */ }
-      set({ ...defaults(), mode: 'oficina', corridaId: null, memoriaFila: [], panel: 'intro', toasts: [] });
+      try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY_V2); } catch { /* ignora */ }
+      set({ ...defaults(), mode: 'oficina', corridaId: null, memoriaFila: [], panel: 'intro', toasts: [], jobAberto: null, nearbyJob: null });
     },
   };
 });

@@ -5,7 +5,7 @@ import { oficinaPadrao } from './exportarOficina';
 import { useModelAvailable } from './CarModel';
 import * as THREE from 'three';
 import { useGame, DAY_START, DAY_END } from '../game/store';
-import { BAY_A, BAY_B, DOOR, LIFT_POSTS, PROPS, ROOM } from '../game/layout';
+import { BAY_A, BAY_B, DOOR, LIFT_POSTS, PROPS, ROOM, VIZINHOS } from '../game/layout';
 
 function useSignTexture(lines: string[], bg: string, fg: string, w = 1024, h = 256) {
   return useMemo(() => {
@@ -292,6 +292,42 @@ export function OficinaPadrao() {
         </mesh>
       </group>
 
+      {/* vizinhos dos dois lados: muro e fachada */}
+      {VIZINHOS.map((b, i) => {
+        const w = b.maxX - b.minX;
+        const d = b.maxZ - b.minZ;
+        return (
+          <group key={i} position={[(b.minX + b.maxX) / 2, 0, (b.minZ + b.maxZ) / 2]}>
+            <mesh position={[0, 2.2, 0]} receiveShadow castShadow>
+              <boxGeometry args={[w, 4.4, d]} />
+              <meshStandardMaterial color={i ? '#b9a98f' : '#9fb0a6'} roughness={0.95} />
+            </mesh>
+            <mesh position={[0, 0.6, d / 2 + 0.01]}>
+              <planeGeometry args={[w, 1.2]} />
+              <meshStandardMaterial color="#5b5a57" roughness={0.9} />
+            </mesh>
+          </group>
+        );
+      })}
+
+      {/* calçada e fachadas do outro lado da rua, baixas para não tapar a câmera */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, frontZ + 16]} receiveShadow>
+        <planeGeometry args={[80, 3]} />
+        <meshStandardMaterial color="#a8a39a" roughness={0.95} />
+      </mesh>
+      {[
+        { x: -24, w: 14, h: 3.4, cor: '#c9b79a' },
+        { x: -10, w: 12, h: 3.8, cor: '#9fb0a6' },
+        { x: 4, w: 14, h: 3, cor: '#d2c4ae' },
+        { x: 19, w: 14, h: 3.6, cor: '#b9a98f' },
+        { x: 33, w: 12, h: 3.2, cor: '#a7b6bf' },
+      ].map((f) => (
+        <mesh key={f.x} position={[f.x, f.h / 2, frontZ + 21]} receiveShadow>
+          <boxGeometry args={[f.w - 0.4, f.h, 7]} />
+          <meshStandardMaterial color={f.cor} roughness={0.95} />
+        </mesh>
+      ))}
+
       {/* rua e calçada lá fora */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, frontZ + 2]} receiveShadow>
         <planeGeometry args={[80, 3.4]} />
@@ -313,7 +349,7 @@ export function OficinaPadrao() {
 
 /** Céu e luzes: valem para qualquer oficina. */
 function Ambiente() {
-  const bayA = useLayout((s) => s.layout.bayA);
+  const elevadores = useLayout((s) => s.layout.elevadores);
   const bayB = useLayout((s) => s.layout.bayB);
   return (
     <>
@@ -330,7 +366,7 @@ function Ambiente() {
         shadow-camera-bottom={-12}
         shadow-bias={-0.0004}
       />
-      <pointLight position={[bayA.x, 4.5, bayA.z]} intensity={18} distance={10} color="#fff4e0" />
+      {elevadores.map((b, i) => <pointLight key={i} position={[b.x, 4.5, b.z]} intensity={18} distance={10} color="#fff4e0" />)}
       <pointLight position={[bayB.x, 4.5, bayB.z]} intensity={18} distance={10} color="#fff4e0" />
     </>
   );

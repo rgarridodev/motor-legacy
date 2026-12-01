@@ -1,12 +1,17 @@
-// Planta da oficina (metros). A porta fica em z = +8, o fundo em z = -8.
+// Planta da oficina (metros). A porta fica em z = +8, o fundo em z = -8, e a rua passa na frente.
 // A planta padrão abaixo vale para a oficina feita em código. Se existir public/maps/oficina.glb,
 // os marcadores dentro dele substituem estes valores (ver scene/OficinaGlb.tsx).
+//
+// O mundo é dividido em áreas separadas (oficina, bairro...). Cada área tem o seu Layout:
+// até onde se anda, o que bloqueia, onde ficam as coisas e as saídas para outras áreas.
 import { create } from 'zustand';
 import type { NearbyId } from './store';
 
 export interface Box { minX: number; maxX: number; minZ: number; maxZ: number }
 export interface Bay { x: number; z: number; rot: number }
 export interface InteractPoint { id: NearbyId; x: number; z: number; r: number; label: string; markerY: number }
+/** Faixa do chão que leva para outra área pela passagem indicada (ver game/areas.ts). */
+export interface Saida { box: Box; passagem: string }
 
 export const ROOM = { minX: -11.5, maxX: 11.5, minZ: -7.4, maxZ: 7.3, height: 6 };
 export const DOOR = { minX: -8, maxX: -2 };
@@ -34,6 +39,26 @@ export const LIFT_POSTS = [
   { x: BAY_A.x + 1.75, z: BAY_A.z - 0.2 },
 ];
 
+/** Paredes da oficina padrão (a frente é baixa e tem o vão da porta). */
+const FRONT_Z = ROOM.maxZ + 0.5;
+const BACK_Z = ROOM.minZ - 0.45;
+const SIDE_X = ROOM.maxX + 0.35;
+const WALL_COLLIDERS: Box[] = [
+  { minX: -SIDE_X - 0.35, maxX: SIDE_X + 0.35, minZ: BACK_Z - 0.3, maxZ: ROOM.minZ - 0.35 },
+  { minX: SIDE_X, maxX: SIDE_X + 0.35, minZ: BACK_Z - 0.3, maxZ: FRONT_Z + 0.15 },
+  { minX: -SIDE_X - 0.35, maxX: -SIDE_X, minZ: BACK_Z - 0.3, maxZ: FRONT_Z + 0.15 },
+  { minX: -SIDE_X - 0.35, maxX: DOOR.minX, minZ: FRONT_Z - 0.15, maxZ: FRONT_Z + 0.15 },
+  { minX: DOOR.maxX, maxX: SIDE_X + 0.35, minZ: FRONT_Z - 0.15, maxZ: FRONT_Z + 0.15 },
+];
+
+/** Rua e calçada na frente da oficina: até onde se anda lá fora. */
+export const RUA = { minX: -29.5, maxX: 29.5, calcadaZ: FRONT_Z + 0.3, maxZ: FRONT_Z + 14.2 };
+/** Os terrenos dos vizinhos, dos dois lados da oficina. */
+export const VIZINHOS: Box[] = [
+  { minX: SIDE_X + 0.35, maxX: RUA.maxX + 12, minZ: BACK_Z - 4, maxZ: RUA.calcadaZ },
+  { minX: RUA.minX - 12, maxX: -SIDE_X - 0.35, minZ: BACK_Z - 4, maxZ: RUA.calcadaZ },
+];
+
 export const STATIC_COLLIDERS: Box[] = [
   box(PROPS.bench.x, PROPS.bench.z, PROPS.bench.w, PROPS.bench.d),
   box(PROPS.desk.x, PROPS.desk.z, PROPS.desk.w, PROPS.desk.d),
@@ -57,26 +82,47 @@ export const INTERACT_POINTS: InteractPoint[] = [
   { id: 'ponto', x: PROPS.ponto.x, z: PROPS.ponto.z - 0.8, r: 1.3, label: INTERACT_LABELS.ponto, markerY: 2.4 },
 ];
 
-/** Carro-projeto, onde o jogador aparece e de onde o carro do cliente vem. */
 export interface Layout {
+  /** Área a que este layout pertence (ex.: 'oficina'). */
+  area: string;
   origem: 'padrao' | 'glb';
+  /** Até onde se anda (paredes e obstáculos ficam em colliders). */
   room: { minX: number; maxX: number; minZ: number; maxZ: number };
-  bayA: Bay;
+  /** Elevadores na ordem: o 1º é o de hoje, os outros a oficina ganha ao crescer. */
+  elevadores: Bay[];
+  /** Vaga do carro-projeto. */
   bayB: Bay;
+  /** De onde o carro do cliente vem entrando. */
   porta: { x: number; z: number };
+  /** Onde o mecânico aparece ao abrir o jogo. */
   entrada: { x: number; z: number };
+  /** Onde fica a cama (quarto dos fundos). Null enquanto não existe. */
+  cama: Bay | null;
+  /** Onde o mecânico aparece quando chega por uma passagem: chegadas[passagem]. */
+  chegadas: Record<string, { x: number; z: number }>;
+  saidas: Saida[];
   colliders: Box[];
   interact: InteractPoint[];
 }
 
 export const DEFAULT_LAYOUT: Layout = {
+  area: 'oficina',
   origem: 'padrao',
-  room: { minX: ROOM.minX, maxX: ROOM.maxX, minZ: ROOM.minZ, maxZ: ROOM.maxZ },
-  bayA: BAY_A,
+  room: { minX: RUA.minX, maxX: RUA.maxX, minZ: ROOM.minZ, maxZ: RUA.maxZ },
+  elevadores: [BAY_A],
   bayB: BAY_B,
   porta: { x: BAY_A.x, z: ROOM.maxZ + 9 },
   entrada: { x: 0, z: 4 },
-  colliders: STATIC_COLLIDERS,
+  cama: null,
+  chegadas: {
+    'oficina-oeste': { x: RUA.minX + 2, z: RUA.calcadaZ + 1.5 },
+    'oficina-leste': { x: RUA.maxX - 2, z: RUA.calcadaZ + 1.5 },
+  },
+  saidas: [
+    { passagem: 'oficina-oeste', box: { minX: RUA.minX - 1, maxX: RUA.minX + 0.6, minZ: RUA.calcadaZ, maxZ: RUA.maxZ + 1 } },
+    { passagem: 'oficina-leste', box: { minX: RUA.maxX - 0.6, maxX: RUA.maxX + 1, minZ: RUA.calcadaZ, maxZ: RUA.maxZ + 1 } },
+  ],
+  colliders: [...STATIC_COLLIDERS, ...WALL_COLLIDERS, ...VIZINHOS],
   interact: INTERACT_POINTS,
 };
 
@@ -93,6 +139,11 @@ export function carBox(x: number, z: number, rot: number, len: number, wid: numb
   const hd = ((wid * s + len * c) / 2) * 0.92;
   return { minX: x - hw, maxX: x + hw, minZ: z - hd, maxZ: z + hd };
 }
+
+/** Vaga de um elevador; se o layout não tiver esse elevador, usa o primeiro. */
+export const bayDoElevador = (l: Layout, i: number) => l.elevadores[i] ?? l.elevadores[0];
+
+export const dentro = (x: number, z: number, b: Box) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
 
 export function distToBox(px: number, pz: number, b: Box) {
   const dx = Math.max(b.minX - px, 0, px - b.maxX);

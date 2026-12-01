@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { DEFAULT_LAYOUT } from '../game/layout';
+import type { Box } from '../game/layout';
 
 /** A oficina padrão se registra aqui quando aparece na tela. */
 export const oficinaPadrao: { atual: THREE.Object3D | null } = { atual: null };
@@ -35,20 +36,26 @@ export async function gerarOficinaGlb(): Promise<ArrayBuffer> {
 
   const d = DEFAULT_LAYOUT;
   cena.add(marcador('entrada', d.entrada.x, d.entrada.z, Math.PI, '#3dff7a'));
-  cena.add(marcador('elevador', d.bayA.x, d.bayA.z, d.bayA.rot, '#ff8a3d'));
-  cena.add(marcador('porta', d.porta.x, d.porta.z, d.bayA.rot, '#ff8a3d'));
+  d.elevadores.forEach((b, i) => cena.add(marcador(i ? `elevador-${i + 1}` : 'elevador', b.x, b.z, b.rot, '#ff8a3d')));
+  cena.add(marcador('porta', d.porta.x, d.porta.z, d.elevadores[0].rot, '#ff8a3d'));
   cena.add(marcador('vaga-opalus', d.bayB.x, d.bayB.z, d.bayB.rot, '#ff3d6e'));
+  if (d.cama) cena.add(marcador('cama', d.cama.x, d.cama.z, d.cama.rot, '#b07ae0'));
+  for (const [passagem, p] of Object.entries(d.chegadas)) cena.add(marcador(`chegada-${passagem}`, p.x, p.z, 0, '#3dff7a'));
   for (const p of d.interact) {
     const nome = p.id === 'computer' ? 'computador' : p.id === 'shelf' ? 'prateleira' : 'ponto';
     cena.add(marcador(nome, p.x, p.z, 0, '#4fb3e8'));
   }
   const matColisao = new THREE.MeshStandardMaterial({ color: '#ff2a2a', transparent: true, opacity: 0.35 });
-  d.colliders.forEach((b, i) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(b.maxX - b.minX, 1.5, b.maxZ - b.minZ), matColisao);
-    m.name = `colisao-${i + 1}`;
-    m.position.set((b.minX + b.maxX) / 2, 0.75, (b.minZ + b.maxZ) / 2);
+  const caixa = (nome: string, b: Box, mat: THREE.Material, h = 1.5) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(b.maxX - b.minX, h, b.maxZ - b.minZ), mat);
+    m.name = nome;
+    m.position.set((b.minX + b.maxX) / 2, h / 2, (b.minZ + b.maxZ) / 2);
     cena.add(m);
-  });
+  };
+  d.colliders.forEach((b, i) => caixa(`colisao-${i + 1}`, b, matColisao));
+  const matSaida = new THREE.MeshStandardMaterial({ color: '#3dff7a', transparent: true, opacity: 0.3 });
+  for (const s of d.saidas) caixa(`saida-${s.passagem}`, s.box, matSaida);
+  caixa('limite', d.room, new THREE.MeshStandardMaterial({ color: '#4fb3e8', transparent: true, opacity: 0.08 }), 0.05);
 
   return (await new GLTFExporter().parseAsync(cena, { binary: true })) as ArrayBuffer;
 }

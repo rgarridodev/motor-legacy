@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGame } from '../game/store';
-import { useLayout } from '../game/layout';
+import { bayDoElevador, useLayout } from '../game/layout';
 import { CARS_BY_ID, PROJECT_CAR, projectStats } from '../game/data';
 import { CarModel } from './CarModel';
 import { Garage } from './Garage';
@@ -13,17 +13,16 @@ function GameClock() {
   return null;
 }
 
-/** Carro do cliente: entra de frente, vindo da rua até o elevador. */
-function ClientCar() {
-  const job = useGame((s) => s.job);
-  if (!job) return null;
-  return <ArrivingCar key={job.id} carId={job.carId} />;
+/** Carros dos clientes, um em cada elevador: entram de frente, vindo da rua. */
+function ClientCars() {
+  const jobs = useGame((s) => s.jobs);
+  return <>{jobs.map((j) => <ArrivingCar key={j.id} carId={j.carId} elevador={j.elevador} />)}</>;
 }
 
-function ArrivingCar({ carId }: { carId: string }) {
+function ArrivingCar({ carId, elevador }: { carId: string; elevador: number }) {
   const ref = useRef<THREE.Group>(null);
   const t = useRef(0);
-  const bayA = useLayout((s) => s.layout.bayA);
+  const bayA = useLayout((s) => bayDoElevador(s.layout, elevador));
   const porta = useLayout((s) => s.layout.porta);
   useFrame((_, dt) => {
     if (!ref.current) return;
@@ -64,11 +63,12 @@ function ProjectCar() {
 }
 
 export function World() {
+  const area = useGame((s) => s.area);
   return (
     <>
       <GameClock />
-      <Garage />
-      <ClientCar />
+      {area === 'oficina' && <Garage />}
+      <ClientCars />
       <ProjectCar />
       <Player />
       <InteractMarker />
