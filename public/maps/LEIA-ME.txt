@@ -1,0 +1,27 @@
+Oficina desenhada fora do código
+
+Salve a oficina nova aqui, com este nome exato:
+  public/maps/oficina.glb
+
+Se o arquivo existir, o jogo usa ele. Se não existir, usa a oficina feita em código.
+Para voltar à oficina padrão, é só tirar (ou renomear) o arquivo.
+
+Ponto de partida: abra o jogo com ?exportar no fim do endereço
+(http://localhost:5179/?exportar) e clique em "Baixar a oficina atual".
+O arquivo baixado já vem com todos os marcadores e caixas de colisão.
+
+Marcadores (objetos com estes nomes; maiúsculas e sufixos como ".001" tanto faz):
+  piso          o chão: define até onde o mecânico anda
+  entrada       onde o mecânico aparece
+  elevador      onde o carro do cliente para (a seta aponta para onde o carro aponta)
+  porta         de onde o carro do cliente vem entrando
+  vaga-opalus   onde fica o Opalus (a seta também conta)
+  computador    loja de peças
+  prateleira    estoque de peças
+  ponto         relógio de ponto (encerrar o dia)
+  colisao-...   caixas onde ninguém anda (ex.: colisao-bancada). Ficam invisíveis no jogo.
+
+Escala: metros, chão na altura 0. Um carro tem uns 4,5 m; uma pessoa, 1,8 m.
+A câmera olha de cima, vindo da frente (+z), então paredes na frente da oficina
+devem ser baixas para não tapar a visão.
+Se faltar algum marcador, o jogo avisa e usa a posição da oficina padrão.

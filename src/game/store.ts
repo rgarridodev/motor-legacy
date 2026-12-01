@@ -1,0 +1,620 @@
+import { create } from 'zustand';
+import {
+  MAX_LEVEL, PARTS, PARTS_BY_ID, PAINT_COLORS, RESTAURACAO, SKILLS, SKILL_IDS, UPGRADES_BY_ID, xpToNext,
+} from './data';
+import type { SkillId } from './data';
+import { MORADORES, MORADORES_BY_ID, coracoes, temBeneficio } from './moradores';
+import { MEMORIA_DA_RESTAURACAO } from './historia';
+import { CORRIDAS_BY_ID } from './corridas';
+
+export const DAY_START = 8 * 60;
+export const DAY_END = 18 * 60;
+const LAST_CLIENT = 17 * 60;
+/** Minutos de jogo por segundo real. */
+const TIME_SCALE = 1;
+const SAVE_KEY = 'motor-legacy-save-v2';
+
+export type PanelId =
+  | 'intro' | 'job' | 'entrega' | 'shop' | 'project' | 'skills' | 'summary' | 'diario' | 'cidade' | 'racha';
+export type NearbyId = 'clientCar' | 'projectCar' | 'computer' | 'shelf' | 'ponto';
+export type Qualidade = 'o' | 'p';
+export type Cobranca = 'justa' | 'cortesia' | 'carregada';
+
+export interface Job {
+  id: number;
+  moradorId: string;
+  carId: string;
+  queixa: string;
+  fala: string;
+  faults: string[];
+  /** Estado atual de cada peça (0–100). */
+  cond: Record<string, number>;
+  /** Estado de cada peça quando o carro chegou. */
+  original: Record<string, number>;
+  revealed: Record<string, boolean>;
+  replaced: { partId: string; q: Qualidade }[];
+  /** Carro que voltou por causa de peça que quebrou: o serviço é de graça. */
+  garantia: boolean;
+}
+
+interface Retorno { moradorId: string; partId: string; dia: number; declarada: boolean }
+
+export interface Toast { id: number; text: string; kind: 'info' | 'good' | 'bad' | 'level' }
+
+interface SaveData {
+  day: number;
+  minutes: number;
+  money: number;
+  reputation: number;
+  /** De -100 (malandro) a 100 (íntegro). */
+  honra: number;
+  skills: Record<SkillId, { level: number; xp: number }>;
+  inventory: Record<string, { o: number; p: number }>;
+  job: Job | null;
+  jobCounter: number;
+  lastMorador: string | null;
+  nextClientAt: number;
+  project: { owned: string[]; paint: string };
+  amizade: Record<string, number>;
+  memorias: string[];
+  retornos: Retorno[];
+  vitorias: string[];
+  corridaFeitaHoje: boolean;
+  dayStats: { ganho: number; gasto: number; servicos: number; xp: number };
+  avisos: string[];
+  introSeen: boolean;
+}
+
+interface GameState extends SaveData {
+  mode: 'oficina' | 'corrida';
+  corridaId: string | null;
+  panel: PanelId | null;
+  nearby: NearbyId | null;
+  toasts: Toast[];
+  memoriaFila: string[];
+  tick: (dt: number) => void;
+  setNearby: (n: NearbyId | null) => void;
+  openPanel: (p: PanelId) => void;
+  closePanel: () => void;
+  interact: () => void;
+  inspect: (partId: string) => void;
+  scan: () => void;
+  replace: (partId: string, q: Qualidade) => void;
+  entregar: (cobranca: Cobranca, declarar: boolean) => void;
+  refuse: () => void;
+  buyPart: (partId: string, q: Qualidade, qty: number) => void;
+  buyUpgrade: (id: string) => void;
+  setPaint: (cor: string) => void;
+  sleep: () => void;
+  iniciarCorrida: (id: string) => void;
+  terminarCorrida: (venceu: boolean, tempo: number) => void;
+  fecharMemoria: () => void;
+  resetGame: () => void;
+  toast: (text: string, kind?: Toast['kind']) => void;
+}
+
+const defaults = (): SaveData => ({
+  day: 1,
+  minutes: DAY_START,
+  money: 800,
+  reputation: 10,
+  honra: 0,
+  skills: { mecanica: { level: 1, xp: 0 }, suspensao: { level: 1, xp: 0 }, eletrica: { level: 1, xp: 0 }, funilaria: { level: 1, xp: 0 } },
+  inventory: {
+    oleo: { o: 2, p: 0 }, velas: { o: 1, p: 1 }, filtro_ar: { o: 1, p: 0 }, pastilhas: { o: 1, p: 1 }, lampadas: { o: 2, p: 0 },
+  },
+  job: null,
+  jobCounter: 0,
+  lastMorador: null,
+  nextClientAt: DAY_START + 10,
+  project: { owned: [], paint: PAINT_COLORS[0].cor },
+  amizade: Object.fromEntries(MORADORES.map((m) => [m.id, 0])),
+  memorias: [],
+  retornos: [],
+  vitorias: [],
+  corridaFeitaHoje: false,
+  dayStats: { ganho: 0, gasto: 0, servicos: 0, xp: 0 },
+  avisos: [],
+  introSeen: false,
+});
+
+function load(): SaveData {
+  const base = defaults();
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return base;
+    const data = JSON.parse(raw) as Partial<SaveData>;
+    return {
+      ...base, ...data,
+      skills: { ...base.skills, ...data.skills },
+      project: { ...base.project, ...data.project },
+      amizade: { ...base.amizade, ...data.amizade },
+    };
+  } catch {
+    return base;
+  }
+}
+
+function persist(s: SaveData) {
+  const keys: (keyof SaveData)[] = [
+    'day', 'minutes', 'money', 'reputation', 'honra', 'skills', 'inventory', 'job', 'jobCounter', 'lastMorador',
+    'nextClientAt', 'project', 'amizade', 'memorias', 'retornos', 'vitorias', 'corridaFeitaHoje', 'dayStats', 'avisos', 'introSeen',
+  ];
+  const data = Object.fromEntries(keys.map((k) => [k, s[k]]));
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  } catch {
+    /* sem armazenamento: o jogo segue sem salvar */
+  }
+}
+
+export const fmtMoney = (n: number) => `R$ ${Math.round(n).toLocaleString('pt-BR')}`;
+export const fmtClock = (min: number) => {
+  const m = Math.floor(min);
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
+export const fmtDuration = (min: number) => (min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? String(min % 60).padStart(2, '0') : ''}` : `${min} min`);
+
+/** Minutos para inspecionar uma peça. */
+export const inspectTime = (level: number) => Math.max(3, 12 - level);
+/** Minutos para trocar uma peça, com desconto pelo nível. */
+export const replaceTime = (base: number, level: number) => Math.round(base * Math.max(0.5, 1 - 0.06 * (level - 1)));
+export const SCAN_TIME = 15;
+export const SCAN_LEVEL = 3;
+/** Peça paralela custa metade da original. */
+export const PRECO_PARALELA = 0.5;
+/** Chance de uma peça paralela quebrar e o carro voltar. */
+const CHANCE_RETORNO = 0.45;
+/** Chance de o cliente perceber o serviço inventado. */
+const CHANCE_DESCOBRIR = 0.3;
+
+export function precoPeca(s: Pick<SaveData, 'amizade'>, partId: string, q: Qualidade) {
+  const base = PARTS_BY_ID[partId].preco * (q === 'p' ? PRECO_PARALELA : 1);
+  return Math.round(base * (temBeneficio(s.amizade, 'desconto') ? 0.85 : 1));
+}
+
+export function tituloHonra(h: number) {
+  if (h <= -60) return 'Malandro';
+  if (h <= -20) return 'Esperto';
+  if (h < 20) return 'Mecânico comum';
+  if (h < 60) return 'Honesto';
+  return 'Íntegro';
+}
+
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+const pick = <T,>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)];
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+export interface Orcamento {
+  linhas: { texto: string; valor: number; mentira?: boolean }[];
+  total: number;
+  resolvido: boolean;
+  paralelas: number;
+  desnecessarias: number;
+}
+
+/** Calcula a conta do cliente (usada na tela de entrega e na hora de cobrar). */
+export function calcOrcamento(s: Pick<SaveData, 'job' | 'reputation' | 'honra'>, cobranca: Cobranca, declarar: boolean): Orcamento {
+  const job = s.job!;
+  const linhas: Orcamento['linhas'] = [];
+  const resolvido = job.faults.every((f) => job.replaced.some((r) => r.partId === f));
+  let desnecessarias = 0;
+  let paralelas = 0;
+  for (const r of job.replaced) {
+    const p = PARTS_BY_ID[r.partId];
+    if (r.q === 'p') paralelas++;
+    const precisava = job.original[r.partId] < 50;
+    if (!precisava) desnecessarias++;
+    if (job.garantia) { linhas.push({ texto: `${p.nome} (garantia)`, valor: 0 }); continue; }
+    if (!precisava && cobranca !== 'carregada') { linhas.push({ texto: `${p.nome} (não precisava, sem cobrança)`, valor: 0 }); continue; }
+    const comoParalela = r.q === 'p' && declarar;
+    const peca = p.preco * (comoParalela ? PRECO_PARALELA : 1) * 1.2;
+    const mao = cobranca === 'cortesia' ? 0 : p.maoDeObra;
+    const nome = `${p.nome}${r.q === 'p' ? (declarar ? ' (paralela)' : '') : ' (original)'}`;
+    linhas.push({ texto: `${nome} + mão de obra`, valor: peca + mao, mentira: (!precisava) || (r.q === 'p' && !declarar) });
+  }
+  let subtotal = linhas.reduce((a, l) => a + l.valor, 0);
+  if (cobranca === 'carregada' && !job.garantia) {
+    const extra = Math.max(80, subtotal * 0.3);
+    linhas.push({ texto: 'Limpeza de bicos e higienização (não feita)', valor: extra, mentira: true });
+    subtotal += extra;
+  }
+  let total = subtotal * (1 + s.reputation / 200);
+  if (s.honra >= 40) total *= 1.1;
+  if (!resolvido) total *= 0.5;
+  return { linhas, total: Math.round(total), resolvido, paralelas, desnecessarias };
+}
+
+let toastId = 0;
+
+export const useGame = create<GameState>((set, get) => {
+  const toast = (text: string, kind: Toast['kind'] = 'info') => {
+    const id = ++toastId;
+    set((s) => ({ toasts: [...s.toasts, { id, text, kind }].slice(-5) }));
+    setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), kind === 'level' ? 5000 : 3800);
+  };
+
+  const save = () => persist(get());
+
+  const addXp = (skill: SkillId, amount: number) => {
+    const s = get();
+    const ganho = Math.round(amount * (temBeneficio(s.amizade, 'professor') ? 1.25 : 1));
+    let { level, xp } = s.skills[skill];
+    xp += ganho;
+    while (level < MAX_LEVEL && xp >= xpToNext(level)) {
+      xp -= xpToNext(level);
+      level += 1;
+      toast(`${SKILLS[skill].nome} subiu para o nível ${level}!`, 'level');
+    }
+    if (level >= MAX_LEVEL) xp = 0;
+    set({ skills: { ...s.skills, [skill]: { level, xp } }, dayStats: { ...s.dayStats, xp: s.dayStats.xp + ganho } });
+  };
+
+  const spend = (min: number) => set((s) => ({ minutes: s.minutes + min }));
+
+  const desbloquearMemoria = (id: string) => {
+    const s = get();
+    if (s.memorias.includes(id)) return;
+    set({ memorias: [...s.memorias, id], memoriaFila: [...s.memoriaFila, id] });
+    if (id === 'm_caderno') {
+      const owned = get().project.owned;
+      if (!owned.includes('acerto_toninho')) set({ project: { ...get().project, owned: [...owned, 'acerto_toninho'] } });
+    }
+  };
+
+  const mudarAmizade = (moradorId: string, delta: number) => {
+    const s = get();
+    const antes = s.amizade[moradorId] ?? 0;
+    const depois = clamp(antes + delta, 0, 100);
+    set({ amizade: { ...s.amizade, [moradorId]: depois } });
+    const m = MORADORES_BY_ID[moradorId];
+    const cA = coracoes(antes);
+    const cD = coracoes(depois);
+    if (cD > cA) {
+      toast(`Amizade com ${m.nome}: ${cD} ${cD === 1 ? 'coração' : 'corações'}`, 'good');
+      for (const b of m.beneficios) {
+        if (b.coracoes > cA && b.coracoes <= cD) {
+          if (b.id.startsWith('memoria:')) desbloquearMemoria(b.id.slice(8));
+          else toast(`${m.nome}: ${b.texto}`, 'level');
+        }
+      }
+    }
+  };
+
+  const mudarHonra = (delta: number) => set((s) => ({ honra: clamp(s.honra + delta, -100, 100) }));
+
+  const proximoIntervalo = () => (temBeneficio(get().amizade, 'indicacao') ? rand(10, 25) : rand(20, 50));
+
+  const newJob = (): Job => {
+    const s = get();
+    const retorno = s.retornos.find((r) => r.dia <= s.day);
+    if (retorno) {
+      const m = MORADORES_BY_ID[retorno.moradorId];
+      const part = PARTS_BY_ID[retorno.partId];
+      set({ retornos: s.retornos.filter((r) => r !== retorno) });
+      if (!retorno.declarada) {
+        mudarAmizade(m.id, -12);
+        set((st) => ({ reputation: Math.max(0, st.reputation - 4) }));
+        toast(`${m.nome} descobriu que a peça era paralela, cobrada como original.`, 'bad');
+      } else {
+        mudarAmizade(m.id, -2);
+      }
+      const cond: Record<string, number> = {};
+      for (const p of PARTS) cond[p.id] = p.id === part.id ? Math.round(rand(3, 15)) : Math.round(rand(55, 100));
+      return {
+        id: s.jobCounter + 1, moradorId: m.id, carId: m.carId, garantia: true,
+        queixa: `${cap(part.nome.toLowerCase())} que você colocou já deu problema de novo.`,
+        fala: retorno.declarada ? 'Você avisou que era paralela, né... mas já quebrou.' : pick(m.bravo),
+        faults: [part.id], cond, original: { ...cond }, revealed: {}, replaced: [],
+      };
+    }
+
+    const unlocked = PARTS.filter((p) => s.skills[p.skill].level >= p.minLevel);
+    const totalLevels = SKILL_IDS.reduce((acc, id) => acc + s.skills[id].level, 0);
+    const maxFaults = totalLevels >= 14 ? 3 : totalLevels >= 7 ? 2 : 1;
+    const n = 1 + Math.floor(Math.random() * maxFaults);
+    const faults = [...unlocked].sort(() => Math.random() - 0.5).slice(0, n).map((p) => p.id);
+    const cond: Record<string, number> = {};
+    for (const p of PARTS) {
+      if (faults.includes(p.id)) cond[p.id] = Math.round(rand(4, 24));
+      else if (Math.random() < 0.15) cond[p.id] = Math.round(rand(30, 49));
+      else cond[p.id] = Math.round(rand(55, 100));
+    }
+    const frases = faults.map((f) => pick(PARTS_BY_ID[f].sintomas));
+    const queixa =
+      frases.length === 1 ? `${cap(frases[0])}.`
+      : frases.length === 2 ? `${cap(frases[0])}. E também ${frases[1]}.`
+      : `${cap(frases[0])}, ${frases[1]}. E ainda ${frases[2]}.`;
+    const m = pick(MORADORES.filter((x) => x.id !== s.lastMorador));
+    const fala = pick(coracoes(s.amizade[m.id] ?? 0) >= 3 ? m.amigo : m.chegada);
+    return {
+      id: s.jobCounter + 1, moradorId: m.id, carId: m.carId, garantia: false, queixa, fala,
+      faults, cond, original: { ...cond }, revealed: {}, replaced: [],
+    };
+  };
+
+  return {
+    ...load(),
+    mode: 'oficina',
+    corridaId: null,
+    panel: null,
+    nearby: null,
+    toasts: [],
+    memoriaFila: [],
+    toast,
+
+    tick: (dt) => {
+      const s = get();
+      if (s.panel !== null || s.mode !== 'oficina' || s.memoriaFila.length) return;
+      const minutes = s.minutes + dt * TIME_SCALE;
+      if (!s.job && minutes >= s.nextClientAt && minutes < LAST_CLIENT) {
+        const job = newJob();
+        set({ minutes, job, jobCounter: job.id, lastMorador: job.moradorId });
+        toast(`${MORADORES_BY_ID[job.moradorId].nome} chegou com o carro.`);
+        save();
+        return;
+      }
+      if (minutes >= DAY_END) {
+        set({ minutes: DAY_END, panel: 'summary' });
+        return;
+      }
+      set({ minutes });
+    },
+
+    setNearby: (n) => { if (get().nearby !== n) set({ nearby: n }); },
+    openPanel: (p) => set({ panel: p }),
+    closePanel: () => {
+      const s = get();
+      if (s.panel === 'summary') return;
+      if (s.panel === 'intro') set({ introSeen: true });
+      if (s.panel === 'entrega') { set({ panel: 'job' }); return; }
+      if (s.panel === 'racha') { set({ panel: 'summary' }); return; }
+      set({ panel: null });
+      save();
+    },
+
+    interact: () => {
+      const s = get();
+      if (s.panel || s.mode !== 'oficina') return;
+      switch (s.nearby) {
+        case 'clientCar':
+          if (s.job) set({ panel: 'job' });
+          else toast('Nenhum cliente no elevador agora.');
+          break;
+        case 'projectCar': set({ panel: 'project' }); break;
+        case 'computer':
+        case 'shelf': set({ panel: 'shop' }); break;
+        case 'ponto': set({ panel: 'summary' }); break;
+      }
+    },
+
+    inspect: (partId) => {
+      const s = get();
+      if (!s.job || s.job.revealed[partId]) return;
+      const part = PARTS_BY_ID[partId];
+      spend(inspectTime(s.skills[part.skill].level));
+      set({ job: { ...s.job, revealed: { ...s.job.revealed, [partId]: true } } });
+      addXp(part.skill, 2);
+    },
+
+    scan: () => {
+      const s = get();
+      if (!s.job || s.skills.eletrica.level < SCAN_LEVEL) return;
+      const revealed = { ...s.job.revealed };
+      for (const p of PARTS) if (p.skill === 'eletrica' && s.skills.eletrica.level >= p.minLevel) revealed[p.id] = true;
+      spend(SCAN_TIME);
+      set({ job: { ...s.job, revealed } });
+      addXp('eletrica', 4);
+    },
+
+    replace: (partId, q) => {
+      const s = get();
+      if (!s.job || s.job.replaced.some((r) => r.partId === partId)) return;
+      const stock = s.inventory[partId] ?? { o: 0, p: 0 };
+      if (stock[q] <= 0) { toast('Sem essa peça no estoque. Compre no computador.', 'bad'); return; }
+      const part = PARTS_BY_ID[partId];
+      spend(replaceTime(part.tempo, s.skills[part.skill].level));
+      set({
+        inventory: { ...s.inventory, [partId]: { ...stock, [q]: stock[q] - 1 } },
+        job: {
+          ...s.job,
+          cond: { ...s.job.cond, [partId]: q === 'o' ? 100 : 85 },
+          revealed: { ...s.job.revealed, [partId]: true },
+          replaced: [...s.job.replaced, { partId, q }],
+        },
+      });
+      addXp(part.skill, s.job.original[partId] < 50 ? part.xp : 3);
+    },
+
+    entregar: (cobranca, declarar) => {
+      const s = get();
+      const job = s.job;
+      if (!job) return;
+      const m = MORADORES_BY_ID[job.moradorId];
+      const orc = calcOrcamento(s, cobranca, declarar);
+      let valor = orc.total;
+      let descoberto = false;
+
+      // honestidade
+      if (!job.garantia) {
+        if (cobranca === 'justa') mudarHonra(1);
+        if (cobranca === 'cortesia') mudarHonra(4);
+        if (cobranca === 'carregada') {
+          mudarHonra(-8);
+          if (Math.random() < CHANCE_DESCOBRIR) {
+            descoberto = true;
+            valor = calcOrcamento(get(), 'justa', declarar).total;
+            mudarAmizade(m.id, -15);
+            set((st) => ({ reputation: Math.max(0, st.reputation - 5) }));
+            toast(`${m.nome}: “Esse serviço aí eu não pedi!” Pegou mal.`, 'bad');
+          }
+        }
+        if (!declarar) mudarHonra(-3 * orc.paralelas);
+      }
+
+      // peças paralelas podem voltar
+      const retornos = [...get().retornos];
+      for (const r of job.replaced) {
+        if (r.q === 'p' && Math.random() < CHANCE_RETORNO) {
+          retornos.push({ moradorId: m.id, partId: r.partId, dia: s.day + 2 + Math.floor(Math.random() * 4), declarada: declarar });
+        }
+      }
+
+      // satisfação
+      const multAmizade = get().honra >= 40 ? 1.5 : 1;
+      if (orc.resolvido) {
+        const ganho = (job.garantia ? 3 : 6) + (cobranca === 'cortesia' ? 6 : 0);
+        if (!descoberto) mudarAmizade(m.id, Math.round(ganho * multAmizade));
+        const extraRep = temBeneficio(get().amizade, 'boca_a_boca') ? 2 : 0;
+        set((st) => ({ reputation: Math.min(100, st.reputation + 3 + extraRep) }));
+        for (const f of job.faults) addXp(PARTS_BY_ID[f].skill, 8);
+        if (!descoberto) toast(`${m.nome}: “${pick(m.satisfeito)}” +${fmtMoney(valor)}`, 'good');
+      } else {
+        mudarAmizade(m.id, -8);
+        set((st) => ({ reputation: Math.max(0, st.reputation - 6) }));
+        toast(`${m.nome}: “${pick(m.bravo)}” O defeito continua. +${fmtMoney(valor)}`, 'bad');
+      }
+      if (orc.desnecessarias > 0 && cobranca !== 'carregada') toast(`${orc.desnecessarias} peça(s) trocada(s) sem necessidade ficaram no seu prejuízo.`, 'bad');
+
+      const after = get();
+      set({
+        money: after.money + valor,
+        job: null,
+        retornos,
+        nextClientAt: after.minutes + proximoIntervalo(),
+        dayStats: { ...after.dayStats, ganho: after.dayStats.ganho + valor, servicos: after.dayStats.servicos + 1 },
+        panel: null,
+      });
+      save();
+    },
+
+    refuse: () => {
+      const s = get();
+      if (!s.job) return;
+      mudarAmizade(s.job.moradorId, -4);
+      set({ job: null, reputation: Math.max(0, s.reputation - 2), nextClientAt: s.minutes + proximoIntervalo(), panel: null });
+      toast('Serviço recusado. A reputação caiu um pouco.', 'bad');
+      save();
+    },
+
+    buyPart: (partId, q, qty) => {
+      const s = get();
+      const part = PARTS_BY_ID[partId];
+      const total = precoPeca(s, partId, q) * qty;
+      if (s.skills[part.skill].level < part.minLevel) return;
+      if (s.money < total) { toast('Dinheiro insuficiente.', 'bad'); return; }
+      const stock = s.inventory[partId] ?? { o: 0, p: 0 };
+      set({
+        money: s.money - total,
+        inventory: { ...s.inventory, [partId]: { ...stock, [q]: stock[q] + qty } },
+        dayStats: { ...s.dayStats, gasto: s.dayStats.gasto + total },
+      });
+      save();
+    },
+
+    buyUpgrade: (id) => {
+      const s = get();
+      const u = UPGRADES_BY_ID[id];
+      if (!u || u.oculto || s.project.owned.includes(id)) return;
+      if (!u.restauracao && !RESTAURACAO.every((r) => s.project.owned.includes(r))) { toast('Termine a restauração antes.', 'bad'); return; }
+      if (u.requer?.some((r) => !s.project.owned.includes(r))) { toast('Falta instalar um item anterior.', 'bad'); return; }
+      if (s.skills[u.skill].level < u.minLevel) return;
+      if (s.money < u.preco) { toast('Dinheiro insuficiente.', 'bad'); return; }
+      const owned = [...s.project.owned, id];
+      set({
+        money: s.money - u.preco,
+        project: { ...s.project, owned },
+        dayStats: { ...s.dayStats, gasto: s.dayStats.gasto + u.preco },
+      });
+      spend(u.tempo);
+      addXp(u.skill, Math.round(10 + u.preco / 80));
+      toast(`${u.nome} instalado no Opalus.`, 'good');
+      if (MEMORIA_DA_RESTAURACAO[id]) desbloquearMemoria(MEMORIA_DA_RESTAURACAO[id]);
+      if (u.restauracao && RESTAURACAO.every((r) => owned.includes(r))) {
+        toast('O Opalus ligou pela primeira vez em 40 anos!', 'level');
+        desbloquearMemoria('m_ronco');
+      }
+      save();
+    },
+
+    setPaint: (cor) => {
+      const s = get();
+      if (!s.project.owned.includes('pintura_nova')) return;
+      set({ project: { ...s.project, paint: cor } });
+      save();
+    },
+
+    sleep: () => {
+      const s = get();
+      const avisos: string[] = [];
+      // fiscalização do Procon para quem anda malandro
+      if (s.honra <= -30 && Math.random() < 0.3) {
+        const multa = Math.round(400 + Math.abs(s.honra) * 15);
+        if (temBeneficio(s.amizade, 'advogada')) {
+          avisos.push(`O Procon apareceu com uma multa de ${fmtMoney(multa)}, mas a Marcela resolveu tudo.`);
+        } else {
+          avisos.push(`O Procon fiscalizou a oficina depois de reclamações: multa de ${fmtMoney(multa)}.`);
+          set({ money: s.money - multa });
+        }
+      }
+      set({
+        day: s.day + 1,
+        minutes: DAY_START,
+        nextClientAt: s.job ? s.nextClientAt : DAY_START + 10,
+        dayStats: { ganho: 0, gasto: 0, servicos: 0, xp: 0 },
+        corridaFeitaHoje: false,
+        avisos,
+        panel: null,
+      });
+      for (const a of avisos) toast(a, 'bad');
+      save();
+      toast(`Dia ${s.day + 1}. A oficina abriu.`);
+    },
+
+    iniciarCorrida: (id) => {
+      const s = get();
+      const c = CORRIDAS_BY_ID[id];
+      if (!c || s.corridaFeitaHoje) return;
+      if (!temBeneficio(s.amizade, 'racha')) return;
+      if (!RESTAURACAO.every((r) => s.project.owned.includes(r))) return;
+      if (c.requer && !s.vitorias.includes(c.requer)) return;
+      set({ mode: 'corrida', corridaId: id, panel: null });
+    },
+
+    terminarCorrida: (venceu, tempo) => {
+      const s = get();
+      const c = s.corridaId ? CORRIDAS_BY_ID[s.corridaId] : null;
+      if (!c) return;
+      const primeira = !s.vitorias.includes(c.id);
+      if (venceu) {
+        const premio = primeira ? c.premio : Math.round(c.premio * 0.3);
+        set({ money: s.money + premio, vitorias: primeira ? [...s.vitorias, c.id] : s.vitorias, reputation: Math.min(100, s.reputation + (primeira ? 4 : 1)) });
+        mudarAmizade('kleber', 4);
+        toast(`Você venceu ${c.apelido} em ${tempo.toFixed(2)} s! +${fmtMoney(premio)}`, 'level');
+        if (c.chefe && primeira) desbloquearMemoria('m_final');
+      } else {
+        toast(`${c.apelido} levou essa. Volta mais forte.`, 'bad');
+      }
+      set({ mode: 'oficina', corridaId: null, corridaFeitaHoje: true, panel: 'summary' });
+      save();
+    },
+
+    fecharMemoria: () => {
+      set((s) => ({ memoriaFila: s.memoriaFila.slice(1) }));
+      save();
+    },
+
+    resetGame: () => {
+      try { localStorage.removeItem(SAVE_KEY); } catch { /* ignora */ }
+      set({ ...defaults(), mode: 'oficina', corridaId: null, memoriaFila: [], panel: 'intro', toasts: [] });
+    },
+  };
+});
+
+// Abre a introdução na primeira vez e salva periodicamente.
+if (!useGame.getState().introSeen) useGame.setState({ panel: 'intro' });
+setInterval(() => { if (useGame.getState().mode === 'oficina') persist(useGame.getState()); }, 10000);
+
+// Atalho de depuração no console do navegador (só em desenvolvimento): window.game.getState()
+if (import.meta.env?.DEV) (window as unknown as { game: typeof useGame }).game = useGame;

@@ -1,0 +1,100 @@
+import { useGame, fmtClock, fmtMoney, tituloHonra, DAY_END } from '../game/store';
+import { SKILLS, SKILL_IDS, MAX_LEVEL, xpToNext, CARS_BY_ID } from '../game/data';
+import { MORADORES_BY_ID } from '../game/moradores';
+import { INTERACT_LABELS } from '../game/layout';
+
+function promptFor(nearby: string | null, carName: string | null) {
+  if (nearby === 'clientCar') return carName ? `Atender: ${carName}` : 'Elevador vazio';
+  if (nearby === 'projectCar') return 'Mexer no Opalus';
+  return nearby ? INTERACT_LABELS[nearby as keyof typeof INTERACT_LABELS] ?? null : null;
+}
+
+export function Hud() {
+  const day = useGame((s) => s.day);
+  const minute = useGame((s) => Math.floor(s.minutes));
+  const money = useGame((s) => s.money);
+  const rep = useGame((s) => s.reputation);
+  const honra = useGame((s) => s.honra);
+  const skills = useGame((s) => s.skills);
+  const nearby = useGame((s) => s.nearby);
+  const panel = useGame((s) => s.panel);
+  const job = useGame((s) => s.job);
+  const novas = useGame((s) => s.memorias.length);
+  const openPanel = useGame((s) => s.openPanel);
+  const carName = job ? CARS_BY_ID[job.carId].nome : null;
+  const prompt = promptFor(nearby, carName);
+  const late = minute >= DAY_END - 60;
+
+  return (
+    <>
+      <div className="hud-top">
+        <div className="hud-card">
+          <div className="hud-day">Dia {day}</div>
+          <div className={`hud-clock ${late ? 'late' : ''}`}>{fmtClock(minute)}</div>
+        </div>
+        <div className="hud-card">
+          <div className="hud-label">Caixa</div>
+          <div className="hud-money">{fmtMoney(money)}</div>
+        </div>
+        <div className="hud-card">
+          <div className="hud-label">Reputação</div>
+          <div className="rep-bar"><span style={{ width: `${rep}%` }} /></div>
+          <div className={`hud-honra ${honra <= -20 ? 'bad' : honra >= 20 ? 'good' : ''}`}>{tituloHonra(honra)}</div>
+        </div>
+        {job && (
+          <div className="hud-card hud-job">
+            <div className="hud-label">No elevador{job.garantia ? ' · garantia' : ''}</div>
+            <div className="hud-jobname">{carName} · {MORADORES_BY_ID[job.moradorId].nome}</div>
+          </div>
+        )}
+      </div>
+
+      <div className="hud-right">
+        <button className="hud-skills" onClick={() => openPanel('skills')} title="Habilidades (H)">
+          {SKILL_IDS.map((id) => {
+            const sk = skills[id];
+            const pct = sk.level >= MAX_LEVEL ? 100 : (sk.xp / xpToNext(sk.level)) * 100;
+            return (
+              <div key={id} className="hud-skill">
+                <span className="hud-skill-tag" style={{ color: SKILLS[id].cor }}>{SKILLS[id].curto}</span>
+                <span className="hud-skill-lvl">{sk.level}</span>
+                <div className="mini-bar"><span style={{ width: `${pct}%`, background: SKILLS[id].cor }} /></div>
+              </div>
+            );
+          })}
+        </button>
+        <div className="hud-buttons">
+          <button className="hud-btn" onClick={() => openPanel('cidade')}>Bairro <kbd>C</kbd></button>
+          <button className="hud-btn" onClick={() => openPanel('diario')}>Diário{novas ? ` (${novas})` : ''} <kbd>J</kbd></button>
+        </div>
+      </div>
+
+      {prompt && !panel && (
+        <div className="hud-prompt">
+          <kbd>E</kbd> {prompt}
+        </div>
+      )}
+
+      <div className="hud-help">
+        <span><kbd>WASD</kbd> andar</span>
+        <span><kbd>Shift</kbd> correr</span>
+        <span><kbd>E</kbd> usar</span>
+        <span><kbd>H</kbd> habilidades</span>
+        <span><kbd>C</kbd> bairro</span>
+        <span><kbd>J</kbd> diário</span>
+        <span><kbd>Esc</kbd> fechar</span>
+      </div>
+    </>
+  );
+}
+
+export function Toasts() {
+  const toasts = useGame((s) => s.toasts);
+  return (
+    <div className="toasts">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast toast-${t.kind}`}>{t.text}</div>
+      ))}
+    </div>
+  );
+}

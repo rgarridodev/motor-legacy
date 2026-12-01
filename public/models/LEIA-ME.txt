@@ -1,0 +1,16 @@
+Modelos 3D dos carros (formato .glb)
+
+Salve cada carro com o id dele como nome do arquivo:
+  besouro.glb   Besouro 1300 (inspirado no Fusca)
+  duno.glb      Duno Mille (Fiat Uno)
+  golo.glb      Golo GTX (VW Gol GTI)
+  civitas.glb   Civitas EXR (Honda Civic)
+  coroa.glb     Coroa XLi (Toyota Corolla)
+  hylander.glb  Hylander SRV (Toyota Hilux)
+  orix.glb      Orix LTZ (Chevrolet Onix)
+  opalus.glb    Opalus SS 4.1, o carro-projeto (Chevrolet Opala SS)
+
+O jogo escala o modelo para o comprimento definido em src/game/data.ts
+e apoia no chão. Se ele aparecer de lado ou de ré, ajuste modeloRotY
+do carro em src/game/data.ts (ex.: Math.PI / 2 ou Math.PI).
+Sem o arquivo, o jogo usa o carro provisório feito com blocos.
