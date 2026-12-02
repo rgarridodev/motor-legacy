@@ -2,9 +2,10 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   useGame, fmtMoney, fmtClock, fmtDuration, inspectTime, replaceTime, SCAN_LEVEL, SCAN_TIME, DAY_END,
-  calcOrcamento, precoPeca, tituloHonra, jobAtual,
+  calcOrcamento, precoPeca, tituloHonra, jobAtual, planoDeSono, energiaDoServico, multaApagao,
+  ENERGIA_INSPECAO, ENERGIA_SCAN, ENERGIA_RACHA, ENERGIA_MAX, APAGAO, MEIA_NOITE,
 } from '../game/store';
-import type { Cobranca } from '../game/store';
+import type { Cobranca, Sono } from '../game/store';
 import {
   CARS_BY_ID, MAX_LEVEL, PAINT_COLORS, PARTS, PROJECT_CAR, RESTAURACAO, SKILLS, SKILL_IDS, UPGRADES,
   projectStats, xpToNext,
@@ -84,8 +85,9 @@ function IntroPanel() {
           <li><b>Os moradores</b> trazem os carros deles. Leia a queixa, inspecione e troque o que estiver ruim.</li>
           <li><b>Original ou paralela:</b> a paralela custa metade e às vezes quebra. Na hora de cobrar, você decide se conta a verdade.</li>
           <li><b>A cobrança é com você:</b> justa, cortesia ou "carregar a conta". Cada escolha mexe com a amizade, a reputação e a sua honra.</li>
-          <li><b>Restaure o Opalus:</b> cada etapa revela uma memória do seu avô. Fique amigo do Kleber para conhecer o racha da madrugada.</li>
-          <li><b>Expediente</b> das 08:00 às 18:00. O relógio para enquanto um painel está aberto, mas cada serviço gasta tempo.</li>
+          <li><b>Restaure o Opalus:</b> cada etapa revela uma memória do seu avô. Fique amigo do Kleber para conhecer o racha da noite.</li>
+          <li><b>Expediente</b> das 06:00 às 19:00. O relógio para enquanto um painel está aberto, mas cada serviço gasta tempo.</li>
+          <li><b>Energia:</b> trabalhar cansa. Durma na cama do quarto dos fundos. Quem ainda está acordado às 02:00 apaga e perde dinheiro.</li>
         </ul>
         <button className="btn btn-primary btn-big" onClick={close}>Abrir a oficina</button>
       </div>
@@ -101,6 +103,7 @@ function JobPanel() {
   const inventory = useGame((s) => s.inventory);
   const minutes = useGame((s) => s.minutes);
   const amizade = useGame((s) => s.amizade);
+  const energia = useGame((s) => s.energia);
   const { inspect, replace, scan, refuse, closePanel, openPanel } = useGame.getState();
   if (!job) return null;
   const car = CARS_BY_ID[job.carId];
@@ -127,9 +130,9 @@ function JobPanel() {
       <div className="job-tools">
         <button className="btn btn-small" disabled={!podeScanner} onClick={scan}
           title={podeScanner ? '' : `Requer Elétrica nível ${SCAN_LEVEL}`}>
-          Scanner da injeção · {SCAN_TIME} min {podeScanner ? '' : `(Elétrica ${SCAN_LEVEL})`}
+          Scanner da injeção · {SCAN_TIME} min · ⚡{ENERGIA_SCAN} {podeScanner ? '' : `(Elétrica ${SCAN_LEVEL})`}
         </button>
-        <span className="hint">Peça abaixo de 50% o cliente paga para trocar. Paralela custa metade, mas pode voltar quebrada.</span>
+        <span className="hint">Peça abaixo de 50% o cliente paga para trocar. Paralela custa metade, mas pode voltar quebrada. Energia: <b>{Math.round(energia)}</b></span>
       </div>
       {SKILL_IDS.map((sid) => {
         const parts = visiveis.filter((p) => p.skill === sid);
@@ -141,14 +144,15 @@ function JobPanel() {
               const revealed = job.revealed[p.id];
               const troca = job.replaced.find((r) => r.partId === p.id);
               const stock = inventory[p.id] ?? { o: 0, p: 0 };
-              const tempo = fmtDuration(replaceTime(p.tempo, skills[p.skill].level));
+              const minutosTroca = replaceTime(p.tempo, skills[p.skill].level);
+              const tempo = `${fmtDuration(minutosTroca)} · ⚡${energiaDoServico(minutosTroca)}`;
               return (
                 <div key={p.id} className={`part-row ${troca ? 'done' : ''}`}>
                   <div className="part-name">{p.nome}</div>
                   <div className="part-cond">{revealed ? <CondBar value={job.cond[p.id]} /> : <span className="unknown">não inspecionada</span>}</div>
                   <div className="part-actions">
                     {!revealed && (
-                      <button className="btn btn-small" onClick={() => inspect(p.id)}>Inspecionar · {inspectTime(skills[p.skill].level)} min</button>
+                      <button className="btn btn-small" onClick={() => inspect(p.id)}>Inspecionar · {inspectTime(skills[p.skill].level)} min · ⚡{ENERGIA_INSPECAO}</button>
                     )}
                     {troca ? (
                       <span className="badge-ok">Trocada ({troca.q === 'o' ? 'original' : 'paralela'})</span>
@@ -167,7 +171,7 @@ function JobPanel() {
           </section>
         );
       })}
-      {minutes >= DAY_END && <p className="warn-text">Já passou das 18:00: você está fazendo hora extra.</p>}
+      {minutes >= DAY_END && <p className="warn-text">A oficina fechou às 19:00: você está fazendo hora extra.</p>}
     </Panel>
   );
 }
@@ -359,7 +363,7 @@ function ProjectPanel() {
                       <div className="up-buy">
                         {instalado ? <span className="badge-ok">Instalado</span> : (
                           <>
-                            <div className="up-price">{fmtMoney(u.preco)} · {fmtDuration(u.tempo)}</div>
+                            <div className="up-price">{fmtMoney(u.preco)} · {fmtDuration(u.tempo)} · ⚡{energiaDoServico(u.tempo)}</div>
                             <button className="btn btn-small btn-accent" disabled={!st2.ok} onClick={() => buyUpgrade(u.id)}>{st2.text}</button>
                           </>
                         )}
@@ -508,7 +512,7 @@ function RachaPanel() {
   const s = useGame();
   const st = projectStats(s.project.owned);
   return (
-    <Panel wide title="Racha da madrugada" subtitle="Av. Industrial · arrancada de 402 m" onClose={s.closePanel}>
+    <Panel wide title="Racha da noite" subtitle={`Av. Industrial · arrancada de 402 m · cada corrida gasta ⚡${ENERGIA_RACHA} de energia`} onClose={s.closePanel}>
       <div className="racha-me">
         <Stat label="Seu Opalus" value={`${st.cv} cv · ${st.peso} kg · ${Math.round(st.cvPorTon)} cv/t`} />
       </div>
@@ -539,42 +543,101 @@ function RachaPanel() {
 
 function SummaryPanel() {
   const s = useGame();
-  const cedo = s.minutes < DAY_END;
   const restaurado = RESTAURACAO.every((r) => s.project.owned.includes(r));
   const racha = temBeneficio(s.amizade, 'racha');
+  const noite = s.minutes >= DAY_END;
   let rachaMsg: string | null = null;
-  if (!racha) rachaMsg = 'O Kleber fala de um racha de madrugada. Fique amigo dele (2♥) para ser convidado.';
+  if (!racha) rachaMsg = 'O Kleber fala de um racha à noite. Fique amigo dele (2♥) para ser convidado.';
   else if (!restaurado) rachaMsg = 'O racha te espera, mas o Opalus ainda não anda. Termine a restauração.';
   else if (s.corridaFeitaHoje) rachaMsg = 'Já correu hoje. Descansa.';
+  else if (!noite) rachaMsg = 'O racha só começa depois que a oficina fecha, às 19:00.';
 
   return (
-    <Panel title={cedo ? 'Encerrar o expediente?' : `Fim do dia ${s.day}`} subtitle={cedo ? `Ainda são ${fmtClock(s.minutes)}.` : 'A oficina fechou as portas.'}>
+    <Panel title={`Resumo do dia ${s.day}`} subtitle={`Relógio de ponto · ${fmtClock(s.minutes)}`} onClose={s.closePanel}>
       <div className="summary">
         <Stat label="Serviços entregues" value={`${s.dayStats.servicos}`} />
         <Stat label="Recebido hoje" value={fmtMoney(s.dayStats.ganho)} />
         <Stat label="Gasto hoje" value={fmtMoney(s.dayStats.gasto)} />
         <Stat label="XP ganho" value={`${s.dayStats.xp}`} />
         <Stat label="Caixa" value={fmtMoney(s.money)} />
+        <Stat label="Energia" value={`${Math.round(s.energia)}/${ENERGIA_MAX}`} />
         <Stat label="Reputação" value={`${s.reputation}/100`} />
         <HonraBar honra={s.honra} />
         {s.jobs.length > 0 && (
           <p className="hint">
-            {s.jobs.length === 1 ? 'O carro' : 'Os carros'} de {s.jobs.map((j) => MORADORES_BY_ID[j.moradorId].nome).join(' e ')}
-            {s.jobs.length === 1 ? ' dorme' : ' dormem'} na oficina e {s.jobs.length === 1 ? 'continua' : 'continuam'} amanhã.
+            {s.jobs.length === 1 ? 'Na oficina: o carro' : 'Na oficina: os carros'} de {s.jobs.map((j) => MORADORES_BY_ID[j.moradorId].nome).join(' e ')}.
           </p>
         )}
       </div>
       <div className="summary-actions">
-        {cedo && <button className="btn btn-ghost" onClick={() => useGame.setState({ panel: null })}>Voltar ao trabalho</button>}
-        {racha && restaurado && !s.corridaFeitaHoje && (
-          <button className="btn btn-race" onClick={() => s.openPanel('racha')}>Ir ao racha da madrugada</button>
+        <button className="btn btn-ghost" onClick={s.closePanel}>Voltar ao trabalho</button>
+        {racha && restaurado && !s.corridaFeitaHoje && noite && (
+          <button className="btn btn-race" onClick={() => s.openPanel('racha')}>Ir ao racha da noite</button>
         )}
-        <button className="btn btn-primary" onClick={s.sleep}>Dormir e abrir o dia {s.day + 1}</button>
       </div>
+      <p className="hint racha-hint">O dia só acaba quando você dorme. A cama fica no quarto dos fundos.</p>
       {rachaMsg && <p className="hint racha-hint">{rachaMsg}</p>}
       <button className="link-reset" onClick={() => { if (confirm('Apagar o progresso e começar do zero?')) s.resetGame(); }}>
         Recomeçar o jogo do zero
       </button>
+    </Panel>
+  );
+}
+
+// ------------------------------------------------------------ Cama: cochilo ou noite de sono
+
+function CamaPanel() {
+  const s = useGame();
+  const opcoes: { sono: Sono; titulo: string }[] = [
+    { sono: 1, titulo: 'Cochilo de 1 hora' },
+    { sono: 2, titulo: 'Cochilo de 2 horas' },
+    { sono: 'ate6', titulo: 'Dormir até as 06:00' },
+  ];
+  const faltaMeiaNoite = s.minutes < MEIA_NOITE;
+  return (
+    <Panel title="Cama" subtitle={<>Agora são <b>{fmtClock(s.minutes)}</b> · energia <b>{Math.round(s.energia)}/{ENERGIA_MAX}</b></>} onClose={s.closePanel}>
+      <div className="sono-lista">
+        {opcoes.map((o) => {
+          const p = planoDeSono(s, o.sono);
+          const ganho = p.energia - Math.round(s.energia);
+          return (
+            <button key={String(o.sono)} className="sono-op" onClick={() => s.dormir(o.sono)}>
+              <b>{o.titulo}</b>
+              <span>Acorda às {fmtClock(p.fim)} · energia {p.energia} (+{ganho})</span>
+              {p.viraDia && <span className="sono-dia">Vira o dia: abre o dia {s.day + 1}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <p className="hint">Cada hora de sono recupera 25 de energia. Os carros esperam por você.</p>
+      {faltaMeiaNoite && s.minutes >= APAGAO - 4 * 60 && (
+        <p className="hint">Se ainda estiver acordado às 02:00, você apaga e perde {fmtMoney(multaApagao(s.money))}.</p>
+      )}
+    </Panel>
+  );
+}
+
+// ------------------------------------------------------------ Manhã: o dia que passou
+
+function ManhaPanel() {
+  const s = useGame();
+  const o = s.ontem;
+  return (
+    <Panel title={`Dia ${s.day}`} subtitle={`${fmtClock(s.minutes)} · energia ${Math.round(s.energia)}/${ENERGIA_MAX}`} onClose={s.closePanel}>
+      {s.avisos.map((a, i) => <p key={i} className="warn-text">{a}</p>)}
+      {o && (
+        <div className="summary">
+          <h3 className="manha-titulo">Como foi o dia {o.dia}</h3>
+          <Stat label="Serviços entregues" value={`${o.servicos}`} />
+          <Stat label="Recebido" value={fmtMoney(o.ganho)} />
+          <Stat label="Gasto" value={fmtMoney(o.gasto)} />
+          <Stat label="XP ganho" value={`${o.xp}`} />
+          <Stat label="Caixa agora" value={fmtMoney(s.money)} />
+        </div>
+      )}
+      <div className="summary-actions">
+        <button className="btn btn-primary" onClick={s.closePanel}>Começar o dia</button>
+      </div>
     </Panel>
   );
 }
@@ -594,6 +657,8 @@ export function Panels() {
     case 'diario': return <DiarioPanel />;
     case 'racha': return <RachaPanel />;
     case 'summary': return <SummaryPanel />;
+    case 'cama': return <CamaPanel />;
+    case 'manha': return <ManhaPanel />;
     default: return null;
   }
 }

@@ -4,8 +4,8 @@ import { OFICINA_URL, OficinaGlb } from './OficinaGlb';
 import { oficinaPadrao } from './exportarOficina';
 import { useModelAvailable } from './CarModel';
 import * as THREE from 'three';
-import { useGame, DAY_START, DAY_END } from '../game/store';
-import { BAY_A, BAY_B, DOOR, LIFT_POSTS, PROPS, ROOM, VIZINHOS } from '../game/layout';
+import { useGame } from '../game/store';
+import { BAY_A, BAY_B, CAMA, DOOR, LIFT_POSTS, PROPS, QUARTO, ROOM, VIZINHOS } from '../game/layout';
 
 function useSignTexture(lines: string[], bg: string, fg: string, w = 1024, h = 256) {
   return useMemo(() => {
@@ -56,23 +56,51 @@ function useConcreteTexture() {
   }, []);
 }
 
-/** Céu e sol mudam conforme a hora: manhã azul, fim de tarde laranja. */
+/** Luz do dia conforme a hora: madrugada, amanhecer, dia, entardecer e noite. */
+const CEU: [number, string, string, number][] = [
+  // [hora, céu, sol, força do sol]
+  [0, '#0c1428', '#6f86c9', 0.15],
+  [5, '#1a2140', '#8a8fc0', 0.2],
+  [6, '#f0a46b', '#ffb27a', 0.7],
+  [7.5, '#8fc3e8', '#fff4dd', 1.4],
+  [16.5, '#8fc3e8', '#fff4dd', 1.4],
+  [18.5, '#f09a5c', '#ff9a52', 0.9],
+  [19.5, '#3b2f57', '#a07ac0', 0.35],
+  [21, '#0c1428', '#6f86c9', 0.15],
+  [24, '#0c1428', '#6f86c9', 0.15],
+];
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function luzDoDia(minutos: number) {
+  const h = (minutos % (24 * 60)) / 60;
+  let k = 0;
+  while (k < CEU.length - 2 && CEU[k + 1][0] <= h) k++;
+  const [h0, c0, s0, f0] = CEU[k];
+  const [h1, c1, s1, f1] = CEU[k + 1];
+  const t = h1 > h0 ? (h - h0) / (h1 - h0) : 0;
+  return {
+    ceu: new THREE.Color(c0).lerp(new THREE.Color(c1), t),
+    sol: new THREE.Color(s0).lerp(new THREE.Color(s1), t),
+    forca: f0 + (f1 - f0) * t,
+    /** De 0 (noite) a 1 (dia), para escurecer as outras luzes. */
+    dia: Math.min(1, (f0 + (f1 - f0) * t) / 1.4),
+    angulo: Math.PI * (0.15 + Math.min(1, Math.max(0, (h - 6) / 13)) * 0.7),
+  };
+}
+
 function SkyAndSun() {
   const step = useGame((s) => Math.floor(s.minutes / 5));
-  const t = Math.min(1, Math.max(0, (step * 5 - DAY_START) / (DAY_END - DAY_START)));
-  const sky = new THREE.Color('#8fc3e8');
-  if (t > 0.7) sky.lerp(new THREE.Color('#f09a5c'), (t - 0.7) / 0.3);
-  const sunColor = new THREE.Color('#fff4dd').lerp(new THREE.Color('#ff9a52'), Math.max(0, (t - 0.6) / 0.4));
-  const angle = Math.PI * (0.15 + t * 0.7);
+  const l = luzDoDia(step * 5);
   return (
     <>
-      <color attach="background" args={[sky]} />
-      <fog attach="fog" args={[sky, 30, 70]} />
+      <color attach="background" args={[l.ceu]} />
+      <fog attach="fog" args={[l.ceu, 30, 70]} />
       <directionalLight
-        position={[Math.cos(angle) * 18, 8 + Math.sin(angle) * 14, 22]}
-        intensity={1.4}
-        color={sunColor}
+        position={[Math.cos(l.angulo) * 18, 8 + Math.sin(l.angulo) * 14, 22]}
+        intensity={l.forca}
+        color={l.sol}
       />
+      <hemisphereLight args={['#fdf6ea', '#4a4540', 0.35 + 0.55 * l.dia]} />
     </>
   );
 }
@@ -280,6 +308,58 @@ export function OficinaPadrao() {
         </mesh>
       </group>
 
+      {/* quarto dos fundos: piso de madeira, paredes baixas e a cama */}
+      <group>
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[(QUARTO.minX + QUARTO.maxX) / 2 + 0.1, 0.006, (QUARTO.minZ + QUARTO.maxZ) / 2 - 0.1]} receiveShadow>
+          <planeGeometry args={[QUARTO.maxX - QUARTO.minX + 0.2, QUARTO.maxZ - QUARTO.minZ + 0.2]} />
+          <meshStandardMaterial color="#8a6644" roughness={0.85} />
+        </mesh>
+        {[
+          { x0: QUARTO.minX, x1: QUARTO.minX, z0: QUARTO.minZ - 0.4, z1: QUARTO.maxZ },
+          { x0: QUARTO.minX, x1: QUARTO.portaMinX, z0: QUARTO.maxZ, z1: QUARTO.maxZ },
+          { x0: QUARTO.portaMaxX, x1: QUARTO.maxX + 0.35, z0: QUARTO.maxZ, z1: QUARTO.maxZ },
+        ].map((w, i) => (
+          <mesh key={i} position={[(w.x0 + w.x1) / 2, QUARTO.alturaParede / 2, (w.z0 + w.z1) / 2]} castShadow receiveShadow>
+            <boxGeometry args={[Math.max(0.15, w.x1 - w.x0 + 0.15), QUARTO.alturaParede, Math.max(0.15, w.z1 - w.z0 + 0.15)]} />
+            <meshStandardMaterial color="#e8dcc4" roughness={0.9} />
+          </mesh>
+        ))}
+        {/* cama: estrado, colchão, travesseiro e coberta */}
+        <group position={[CAMA.x, 0, CAMA.z]} rotation={[0, CAMA.rot, 0]}>
+          <mesh position={[0, 0.2, 0]} castShadow receiveShadow>
+            <boxGeometry args={[CAMA.w, 0.4, CAMA.d]} />
+            <meshStandardMaterial color="#6b4a2f" roughness={0.8} />
+          </mesh>
+          <mesh position={[0, 0.5, 0.02]} castShadow>
+            <boxGeometry args={[CAMA.w - 0.1, 0.22, CAMA.d - 0.1]} />
+            <meshStandardMaterial color="#ece6d8" roughness={0.95} />
+          </mesh>
+          <mesh position={[0, 0.66, -CAMA.d / 2 + 0.32]} castShadow>
+            <boxGeometry args={[CAMA.w - 0.5, 0.14, 0.38]} />
+            <meshStandardMaterial color="#ffffff" roughness={0.95} />
+          </mesh>
+          <mesh position={[0, 0.63, 0.3]} castShadow>
+            <boxGeometry args={[CAMA.w - 0.06, 0.08, CAMA.d - 0.85]} />
+            <meshStandardMaterial color="#3a5f8a" roughness={0.9} />
+          </mesh>
+          <mesh position={[0, 0.75, -CAMA.d / 2 - 0.02]}>
+            <boxGeometry args={[CAMA.w, 1.1, 0.08]} />
+            <meshStandardMaterial color="#5a3d26" roughness={0.8} />
+          </mesh>
+        </group>
+        {/* criado-mudo com abajur */}
+        <group position={[CAMA.x - CAMA.w / 2 - 0.4, 0, CAMA.z - 0.6]}>
+          <mesh position={[0, 0.3, 0]} castShadow>
+            <boxGeometry args={[0.5, 0.6, 0.45]} />
+            <meshStandardMaterial color="#6b4a2f" />
+          </mesh>
+          <mesh position={[0, 0.8, 0]}>
+            <cylinderGeometry args={[0.1, 0.16, 0.25, 12]} />
+            <meshStandardMaterial color="#f4e3b5" emissive="#f4c76a" emissiveIntensity={0.6} />
+          </mesh>
+        </group>
+      </group>
+
       {/* relógio de ponto */}
       <group position={[PROPS.ponto.x, 1.4, PROPS.ponto.z]}>
         <mesh castShadow>
@@ -351,13 +431,13 @@ export function OficinaPadrao() {
 function Ambiente() {
   const elevadores = useLayout((s) => s.layout.elevadores);
   const bayB = useLayout((s) => s.layout.bayB);
+  const dia = luzDoDia(useGame((s) => Math.floor(s.minutes / 5)) * 5).dia;
   return (
     <>
       <SkyAndSun />
-      <hemisphereLight args={['#fdf6ea', '#4a4540', 0.9]} />
       <directionalLight
         position={[6, 14, 6]}
-        intensity={1.6}
+        intensity={0.25 + 1.35 * dia}
         castShadow
         shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-14}

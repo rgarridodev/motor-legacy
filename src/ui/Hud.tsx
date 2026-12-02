@@ -1,4 +1,4 @@
-import { useGame, fmtClock, fmtMoney, tituloHonra, DAY_END } from '../game/store';
+import { useGame, fmtClock, fmtMoney, tituloHonra, oficinaAberta, APAGAO, ENERGIA_MAX } from '../game/store';
 import { SKILLS, SKILL_IDS, MAX_LEVEL, xpToNext, CARS_BY_ID } from '../game/data';
 import { MORADORES_BY_ID } from '../game/moradores';
 import { INTERACT_LABELS } from '../game/layout';
@@ -6,6 +6,7 @@ import { INTERACT_LABELS } from '../game/layout';
 function promptFor(nearby: string | null, carName: string | null) {
   if (nearby === 'clientCar') return carName ? `Atender: ${carName}` : 'Elevador vazio';
   if (nearby === 'projectCar') return 'Mexer no Opalus';
+  if (nearby === 'cama') return 'Cama: dormir ou cochilar';
   return nearby ? INTERACT_LABELS[nearby as keyof typeof INTERACT_LABELS] ?? null : null;
 }
 
@@ -13,6 +14,7 @@ export function Hud() {
   const day = useGame((s) => s.day);
   const minute = useGame((s) => Math.floor(s.minutes));
   const money = useGame((s) => s.money);
+  const energia = useGame((s) => Math.round(s.energia));
   const rep = useGame((s) => s.reputation);
   const honra = useGame((s) => s.honra);
   const skills = useGame((s) => s.skills);
@@ -25,7 +27,9 @@ export function Hud() {
   const perto = jobs.find((j) => j.id === nearbyJob);
   const carName = perto ? CARS_BY_ID[perto.carId].nome : null;
   const prompt = promptFor(nearby, carName);
-  const late = minute >= DAY_END - 60;
+  const aberta = oficinaAberta(minute);
+  const late = minute >= APAGAO - 60;
+  const pctEnergia = (energia / ENERGIA_MAX) * 100;
 
   return (
     <>
@@ -33,6 +37,12 @@ export function Hud() {
         <div className="hud-card">
           <div className="hud-day">Dia {day}</div>
           <div className={`hud-clock ${late ? 'late' : ''}`}>{fmtClock(minute)}</div>
+          <div className={`hud-status ${aberta ? 'open' : ''}`}>{aberta ? 'Aberta' : 'Fechada'}</div>
+        </div>
+        <div className="hud-card" title="Trabalhar gasta energia. Durma na cama, no quarto dos fundos.">
+          <div className="hud-label">Energia</div>
+          <div className={`energia-bar ${pctEnergia <= 20 ? 'low' : ''}`}><span style={{ width: `${pctEnergia}%` }} /></div>
+          <div className="hud-energia">{energia}/{ENERGIA_MAX}</div>
         </div>
         <div className="hud-card">
           <div className="hud-label">Caixa</div>

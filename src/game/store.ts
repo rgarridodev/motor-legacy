@@ -9,9 +9,27 @@ import { CORRIDAS_BY_ID } from './corridas';
 import { useLayout } from './layout';
 import { AREAS, destinoDa } from './areas';
 
-export const DAY_START = 8 * 60;
-export const DAY_END = 18 * 60;
-const LAST_CLIENT = 17 * 60;
+// O relógio conta minutos desde a meia-noite do dia atual e passa de 24:00 até você dormir
+// (25:30 = 01:30 da madrugada). O dia só vira quando o sono passa da meia-noite, ou às 02:00.
+export const DAY_START = 6 * 60;
+export const DAY_END = 19 * 60;
+/** Último horário em que chega cliente. */
+export const LAST_CLIENT = 18 * 60;
+export const MEIA_NOITE = 24 * 60;
+/** 02:00 da madrugada: quem ainda está acordado apaga. */
+export const APAGAO = 26 * 60;
+export const ENERGIA_MAX = 100;
+/** Energia recuperada por hora de sono. */
+export const ENERGIA_POR_HORA = 25;
+/** Energia para inspecionar, usar o scanner e correr. */
+export const ENERGIA_INSPECAO = 1;
+export const ENERGIA_SCAN = 3;
+export const ENERGIA_RACHA = 15;
+/** Energia para trocar uma peça ou instalar uma melhoria: cresce com o tempo do serviço. */
+export const energiaDoServico = (minutos: number) => Math.max(2, Math.round(minutos / 12));
+/** Quanto do caixa se perde ao apagar às 02:00. */
+export const multaApagao = (money: number) => (money > 0 ? Math.min(500, Math.round(money * 0.1)) : 0);
+export const oficinaAberta = (min: number) => min >= DAY_START && min < DAY_END;
 /** Minutos de jogo por segundo real. */
 const TIME_SCALE = 1;
 const SAVE_KEY = 'motor-legacy-save-v3';
@@ -20,8 +38,11 @@ const SAVE_KEY_V2 = 'motor-legacy-save-v2';
 const SAVE_VERSION = 3;
 
 export type PanelId =
-  | 'intro' | 'job' | 'entrega' | 'shop' | 'project' | 'skills' | 'summary' | 'diario' | 'cidade' | 'racha';
-export type NearbyId = 'clientCar' | 'projectCar' | 'computer' | 'shelf' | 'ponto';
+  | 'intro' | 'job' | 'entrega' | 'shop' | 'project' | 'skills' | 'summary' | 'diario' | 'cidade' | 'racha' | 'cama' | 'manha';
+export type NearbyId = 'clientCar' | 'projectCar' | 'computer' | 'shelf' | 'ponto' | 'cama';
+/** Cochilo de 1h ou 2h, ou dormir até as 06:00. */
+export type Sono = 1 | 2 | 'ate6';
+export interface DayStats { ganho: number; gasto: number; servicos: number; xp: number }
 export type Qualidade = 'o' | 'p';
 export type Cobranca = 'justa' | 'cortesia' | 'carregada';
 
@@ -53,6 +74,8 @@ interface SaveData {
   day: number;
   minutes: number;
   money: number;
+  /** De 0 a ENERGIA_MAX. Trabalhar gasta, dormir recupera. */
+  energia: number;
   reputation: number;
   /** De -100 (malandro) a 100 (íntegro). */
   honra: number;
@@ -73,7 +96,9 @@ interface SaveData {
   retornos: Retorno[];
   vitorias: string[];
   corridaFeitaHoje: boolean;
-  dayStats: { ganho: number; gasto: number; servicos: number; xp: number };
+  dayStats: DayStats;
+  /** Resumo do dia que acabou, mostrado de manhã. */
+  ontem: (DayStats & { dia: number }) | null;
   avisos: string[];
   introSeen: boolean;
 }
@@ -105,7 +130,7 @@ interface GameState extends SaveData {
   buyPart: (partId: string, q: Qualidade, qty: number) => void;
   buyUpgrade: (id: string) => void;
   setPaint: (cor: string) => void;
-  sleep: () => void;
+  dormir: (sono: Sono) => void;
   iniciarCorrida: (id: string) => void;
   terminarCorrida: (venceu: boolean, tempo: number) => void;
   fecharMemoria: () => void;
@@ -118,6 +143,7 @@ const defaults = (): SaveData => ({
   day: 1,
   minutes: DAY_START,
   money: 800,
+  energia: ENERGIA_MAX,
   reputation: 10,
   honra: 0,
   skills: { mecanica: { level: 1, xp: 0 }, suspensao: { level: 1, xp: 0 }, eletrica: { level: 1, xp: 0 }, funilaria: { level: 1, xp: 0 } },
@@ -137,6 +163,7 @@ const defaults = (): SaveData => ({
   vitorias: [],
   corridaFeitaHoje: false,
   dayStats: { ganho: 0, gasto: 0, servicos: 0, xp: 0 },
+  ontem: null,
   avisos: [],
   introSeen: false,
 });
@@ -179,6 +206,7 @@ function persist(s: SaveData) {
   const keys: (keyof SaveData)[] = [
     'versao', 'day', 'minutes', 'money', 'reputation', 'honra', 'skills', 'inventory', 'jobs', 'elevadores', 'area', 'jobCounter', 'lastMorador',
     'nextClientAt', 'project', 'amizade', 'memorias', 'retornos', 'vitorias', 'corridaFeitaHoje', 'dayStats', 'avisos', 'introSeen',
+    'energia', 'ontem',
   ];
   const data = Object.fromEntries(keys.map((k) => [k, s[k]]));
   try {
@@ -190,7 +218,7 @@ function persist(s: SaveData) {
 
 export const fmtMoney = (n: number) => `R$ ${Math.round(n).toLocaleString('pt-BR')}`;
 export const fmtClock = (min: number) => {
-  const m = Math.floor(min);
+  const m = Math.floor(min) % MEIA_NOITE;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 };
 export const fmtDuration = (min: number) => (min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? String(min % 60).padStart(2, '0') : ''}` : `${min} min`);
@@ -236,6 +264,16 @@ export interface Orcamento {
 
 /** Serviço aberto no painel (ou null). */
 export const jobAtual = (s: Pick<GameState, 'jobs' | 'jobAberto'>) => s.jobs.find((j) => j.id === s.jobAberto) ?? null;
+
+/** Até que horas e quanta energia rende cada tipo de sono. */
+export function planoDeSono(s: Pick<SaveData, 'minutes' | 'energia'>, sono: Sono) {
+  const fim = sono === 'ate6'
+    ? (s.minutes < DAY_START ? DAY_START : MEIA_NOITE + DAY_START)
+    : s.minutes + sono * 60;
+  const horas = (fim - s.minutes) / 60;
+  const energia = Math.min(ENERGIA_MAX, s.energia + Math.round(horas * ENERGIA_POR_HORA));
+  return { fim, horas, energia, viraDia: fim >= MEIA_NOITE };
+}
 
 /** Elevadores que existem no layout e já foram liberados. */
 export const elevadoresAtivos = (s: Pick<SaveData, 'elevadores'>) =>
@@ -336,7 +374,49 @@ export const useGame = create<GameState>((set, get) => {
 
   const mudarHonra = (delta: number) => set((s) => ({ honra: clamp(s.honra + delta, -100, 100) }));
 
-  const proximoIntervalo = () => (temBeneficio(get().amizade, 'indicacao') ? rand(10, 25) : rand(20, 50));
+  const proximoIntervalo = () => (temBeneficio(get().amizade, 'indicacao') ? rand(5, 12) : rand(8, 20));
+
+  /** Gasta energia; sem energia suficiente, avisa e não deixa trabalhar. */
+  const cansar = (quanto: number) => {
+    const s = get();
+    if (s.energia < quanto) {
+      toast('Sem energia para isso. Tire um cochilo na cama, no quarto dos fundos.', 'bad');
+      return false;
+    }
+    set({ energia: s.energia - quanto });
+    return true;
+  };
+
+  /** Fecha o dia (Procon, resumo) e abre o próximo no horário indicado. */
+  const virarDia = (minutos: number, energia: number, avisosExtras: string[] = []) => {
+    const s = get();
+    const avisos = [...avisosExtras];
+    let money = s.money;
+    // fiscalização do Procon para quem anda malandro
+    if (s.honra <= -30 && Math.random() < 0.3) {
+      const multa = Math.round(400 + Math.abs(s.honra) * 15);
+      if (temBeneficio(s.amizade, 'advogada')) {
+        avisos.push(`O Procon apareceu com uma multa de ${fmtMoney(multa)}, mas a Marcela resolveu tudo.`);
+      } else {
+        avisos.push(`O Procon fiscalizou a oficina depois de reclamações: multa de ${fmtMoney(multa)}.`);
+        money -= multa;
+      }
+    }
+    set({
+      day: s.day + 1,
+      minutes: minutos,
+      energia,
+      money,
+      nextClientAt: Math.max(minutos, DAY_START) + 10,
+      ontem: { ...s.dayStats, dia: s.day },
+      dayStats: { ganho: 0, gasto: 0, servicos: 0, xp: 0 },
+      corridaFeitaHoje: false,
+      avisos,
+      panel: 'manha',
+      jobAberto: null,
+    });
+    save();
+  };
 
   /** Altera o serviço aberto no painel. */
   const mudarJob = (fn: (j: Job) => Job) => set((st) => ({ jobs: st.jobs.map((j) => (j.id === st.jobAberto ? fn(j) : j)) }));
@@ -417,18 +497,25 @@ export const useGame = create<GameState>((set, get) => {
       const s = get();
       if (s.panel !== null || s.mode !== 'oficina' || s.memoriaFila.length) return;
       const minutes = s.minutes + dt * TIME_SCALE;
+      // 02:00 acordado: apaga e acorda às 06:00 com metade da energia e menos dinheiro
+      if (minutes >= APAGAO) {
+        const perda = multaApagao(s.money);
+        set({ money: s.money - perda });
+        virarDia(DAY_START, ENERGIA_MAX / 2, [
+          `Você apagou de cansaço às 02:00 e acordou no chão da oficina.${perda ? ` Sumiram ${fmtMoney(perda)} do caixa.` : ''}`,
+        ]);
+        return;
+      }
       const livre = elevadorLivre(s);
-      if (livre >= 0 && minutes >= s.nextClientAt && minutes < LAST_CLIENT) {
+      if (livre >= 0 && minutes >= s.nextClientAt && minutes >= DAY_START && minutes < LAST_CLIENT) {
         const job = newJob(livre);
         set({ minutes, jobs: [...get().jobs, job], jobCounter: job.id, lastMorador: job.moradorId, nextClientAt: minutes + proximoIntervalo() });
         toast(`${MORADORES_BY_ID[job.moradorId].nome} chegou com o carro.`);
         save();
         return;
       }
-      if (minutes >= DAY_END) {
-        set({ minutes: DAY_END, panel: 'summary' });
-        return;
-      }
+      if (s.minutes < DAY_END && minutes >= DAY_END) toast('19:00: a oficina fechou. Dá para continuar trabalhando, mas sem cliente novo.');
+      if (s.minutes < APAGAO - 60 && minutes >= APAGAO - 60) toast('01:00: o corpo está pedindo cama. Às 02:00 você apaga.', 'bad');
       set({ minutes });
     },
 
@@ -455,7 +542,6 @@ export const useGame = create<GameState>((set, get) => {
     openPanel: (p) => set({ panel: p }),
     closePanel: () => {
       const s = get();
-      if (s.panel === 'summary') return;
       if (s.panel === 'intro') set({ introSeen: true });
       if (s.panel === 'entrega') { set({ panel: 'job' }); return; }
       if (s.panel === 'racha') { set({ panel: 'summary' }); return; }
@@ -475,6 +561,7 @@ export const useGame = create<GameState>((set, get) => {
         case 'computer':
         case 'shelf': set({ panel: 'shop' }); break;
         case 'ponto': set({ panel: 'summary' }); break;
+        case 'cama': set({ panel: 'cama' }); break;
       }
     },
 
@@ -483,6 +570,7 @@ export const useGame = create<GameState>((set, get) => {
       const job = jobAtual(s);
       if (!job || job.revealed[partId]) return;
       const part = PARTS_BY_ID[partId];
+      if (!cansar(ENERGIA_INSPECAO)) return;
       spend(inspectTime(s.skills[part.skill].level));
       mudarJob((j) => ({ ...j, revealed: { ...j.revealed, [partId]: true } }));
       addXp(part.skill, 2);
@@ -494,6 +582,7 @@ export const useGame = create<GameState>((set, get) => {
       if (!job || s.skills.eletrica.level < SCAN_LEVEL) return;
       const revealed = { ...job.revealed };
       for (const p of PARTS) if (p.skill === 'eletrica' && s.skills.eletrica.level >= p.minLevel) revealed[p.id] = true;
+      if (!cansar(ENERGIA_SCAN)) return;
       spend(SCAN_TIME);
       mudarJob((j) => ({ ...j, revealed }));
       addXp('eletrica', 4);
@@ -506,7 +595,9 @@ export const useGame = create<GameState>((set, get) => {
       const stock = s.inventory[partId] ?? { o: 0, p: 0 };
       if (stock[q] <= 0) { toast('Sem essa peça no estoque. Compre no computador.', 'bad'); return; }
       const part = PARTS_BY_ID[partId];
-      spend(replaceTime(part.tempo, s.skills[part.skill].level));
+      const tempo = replaceTime(part.tempo, s.skills[part.skill].level);
+      if (!cansar(energiaDoServico(tempo))) return;
+      spend(tempo);
       set({ inventory: { ...s.inventory, [partId]: { ...stock, [q]: stock[q] - 1 } } });
       mudarJob((j) => ({
         ...j,
@@ -611,11 +702,13 @@ export const useGame = create<GameState>((set, get) => {
       if (u.requer?.some((r) => !s.project.owned.includes(r))) { toast('Falta instalar um item anterior.', 'bad'); return; }
       if (s.skills[u.skill].level < u.minLevel) return;
       if (s.money < u.preco) { toast('Dinheiro insuficiente.', 'bad'); return; }
+      if (!cansar(energiaDoServico(u.tempo))) return;
       const owned = [...s.project.owned, id];
+      const st = get();
       set({
-        money: s.money - u.preco,
-        project: { ...s.project, owned },
-        dayStats: { ...s.dayStats, gasto: s.dayStats.gasto + u.preco },
+        money: st.money - u.preco,
+        project: { ...st.project, owned },
+        dayStats: { ...st.dayStats, gasto: st.dayStats.gasto + u.preco },
       });
       spend(u.tempo);
       addXp(u.skill, Math.round(10 + u.preco / 80));
@@ -635,31 +728,17 @@ export const useGame = create<GameState>((set, get) => {
       save();
     },
 
-    sleep: () => {
+    dormir: (sono) => {
       const s = get();
-      const avisos: string[] = [];
-      // fiscalização do Procon para quem anda malandro
-      if (s.honra <= -30 && Math.random() < 0.3) {
-        const multa = Math.round(400 + Math.abs(s.honra) * 15);
-        if (temBeneficio(s.amizade, 'advogada')) {
-          avisos.push(`O Procon apareceu com uma multa de ${fmtMoney(multa)}, mas a Marcela resolveu tudo.`);
-        } else {
-          avisos.push(`O Procon fiscalizou a oficina depois de reclamações: multa de ${fmtMoney(multa)}.`);
-          set({ money: s.money - multa });
-        }
+      const plano = planoDeSono(s, sono);
+      if (plano.viraDia) {
+        virarDia(plano.fim - MEIA_NOITE, plano.energia);
+        toast(`Dia ${get().day}. ${oficinaAberta(get().minutes) ? 'A oficina abriu.' : 'Ainda está escuro lá fora.'}`);
+      } else {
+        set({ minutes: plano.fim, energia: plano.energia, panel: null });
+        toast(`Você dormiu ${plano.horas === 1 ? '1 hora' : `${plano.horas} horas`}. Energia ${plano.energia}.`, 'good');
+        save();
       }
-      set({
-        day: s.day + 1,
-        minutes: DAY_START,
-        nextClientAt: DAY_START + 10,
-        dayStats: { ganho: 0, gasto: 0, servicos: 0, xp: 0 },
-        corridaFeitaHoje: false,
-        avisos,
-        panel: null,
-      });
-      for (const a of avisos) toast(a, 'bad');
-      save();
-      toast(`Dia ${s.day + 1}. A oficina abriu.`);
     },
 
     iniciarCorrida: (id) => {
@@ -669,6 +748,7 @@ export const useGame = create<GameState>((set, get) => {
       if (!temBeneficio(s.amizade, 'racha')) return;
       if (!RESTAURACAO.every((r) => s.project.owned.includes(r))) return;
       if (c.requer && !s.vitorias.includes(c.requer)) return;
+      if (!cansar(ENERGIA_RACHA)) return;
       set({ mode: 'corrida', corridaId: id, panel: null });
     },
 
@@ -686,7 +766,8 @@ export const useGame = create<GameState>((set, get) => {
       } else {
         toast(`${c.apelido} levou essa. Volta mais forte.`, 'bad');
       }
-      set({ mode: 'oficina', corridaId: null, corridaFeitaHoje: true, panel: 'summary' });
+      // a ida e a volta do racha levam meia hora
+      set({ mode: 'oficina', corridaId: null, corridaFeitaHoje: true, panel: null, minutes: get().minutes + 30 });
       save();
     },
 

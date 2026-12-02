@@ -27,7 +27,8 @@ Marcadores (objetos com estes nomes; maiúsculas e sufixos como ".001" tanto faz
 Opcionais:
   elevador-2    2º e 3º elevadores (a oficina ganha ao crescer). Use hífen, não "_2".
   elevador-3
-  cama          onde fica a cama, no quarto dos fundos
+  cama          onde fica a cama (é nela que o mecânico dorme e cochila).
+                Sem ela, não dá para dormir: a oficina padrão já tem.
 
 Passagens para outras áreas (o mundo é dividido em áreas: oficina, bairro...):
   saida-<passagem>    caixa no chão; entrar nela leva para a outra área.

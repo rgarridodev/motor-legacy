@@ -29,9 +29,23 @@ export const PROPS = {
   toolbox: { x: -10.9, z: -2.5, w: 0.8, d: 1.6 },
   sofa: { x: 8.6, z: 6.6, w: 2.6, d: 1 },
   tires: { x: -10.6, z: 4.6, w: 1.4, d: 1.4 },
-  drums: { x: 10.7, z: -6.4, w: 1.4, d: 1.4 },
+  drums: { x: -10.7, z: -6.2, w: 1.4, d: 1.4 },
   ponto: { x: 0.2, z: 7.75 },
 };
+
+/** Quarto nos fundos, no canto direito: paredes baixas (a câmera enxerga por cima) e porta virada para a oficina. */
+export const QUARTO = { minX: 7.4, maxX: ROOM.maxX, minZ: ROOM.minZ, maxZ: -3.2, portaMinX: 8.5, portaMaxX: 9.9, alturaParede: 1.3 };
+export const CAMA = { x: 10.55, z: -5.9, w: 1.5, d: 2.2, rot: 0 };
+const PAREDE = 0.15;
+const QUARTO_COLLIDERS: Box[] = [
+  // parede do lado da oficina
+  { minX: QUARTO.minX - PAREDE, maxX: QUARTO.minX + PAREDE, minZ: QUARTO.minZ - 0.4, maxZ: QUARTO.maxZ + PAREDE },
+  // parede da frente, com o vão da porta
+  { minX: QUARTO.minX - PAREDE, maxX: QUARTO.portaMinX, minZ: QUARTO.maxZ - PAREDE, maxZ: QUARTO.maxZ + PAREDE },
+  { minX: QUARTO.portaMaxX, maxX: QUARTO.maxX + 0.4, minZ: QUARTO.maxZ - PAREDE, maxZ: QUARTO.maxZ + PAREDE },
+  // cama
+  { minX: CAMA.x - CAMA.w / 2, maxX: CAMA.x + CAMA.w / 2, minZ: CAMA.z - CAMA.d / 2, maxZ: CAMA.z + CAMA.d / 2 },
+];
 
 /** Colunas do elevador, em volta do BAY_A. */
 export const LIFT_POSTS = [
@@ -68,12 +82,13 @@ export const STATIC_COLLIDERS: Box[] = [
   box(PROPS.tires.x, PROPS.tires.z, PROPS.tires.w, PROPS.tires.d),
   box(PROPS.drums.x, PROPS.drums.z, PROPS.drums.w, PROPS.drums.d),
   ...LIFT_POSTS.map((p) => box(p.x, p.z, 0.4, 0.4)),
+  ...QUARTO_COLLIDERS,
 ];
 
 export const INTERACT_LABELS: Record<'computer' | 'shelf' | 'ponto', string> = {
   computer: 'Computador: comprar peças',
   shelf: 'Prateleira: estoque de peças',
-  ponto: 'Relógio de ponto: encerrar o dia',
+  ponto: 'Relógio de ponto: resumo do dia',
 };
 
 export const INTERACT_POINTS: InteractPoint[] = [
@@ -113,7 +128,7 @@ export const DEFAULT_LAYOUT: Layout = {
   bayB: BAY_B,
   porta: { x: BAY_A.x, z: ROOM.maxZ + 9 },
   entrada: { x: 0, z: 4 },
-  cama: null,
+  cama: { x: CAMA.x, z: CAMA.z, rot: CAMA.rot },
   chegadas: {
     'oficina-oeste': { x: RUA.minX + 2, z: RUA.calcadaZ + 1.5 },
     'oficina-leste': { x: RUA.maxX - 2, z: RUA.calcadaZ + 1.5 },

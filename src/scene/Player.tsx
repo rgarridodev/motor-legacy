@@ -155,6 +155,10 @@ export function Player() {
     if (distToBox(playerPos.x, playerPos.z, projBox) < 1.7) {
       consider('projectCar', distToBox(playerPos.x, playerPos.z, projBox), new THREE.Vector3(BAY_B.x, 2.3, BAY_B.z));
     }
+    if (layout.cama) {
+      const d = Math.hypot(playerPos.x - layout.cama.x, playerPos.z - layout.cama.z);
+      if (d < 2.2) consider('cama', d - 1, new THREE.Vector3(layout.cama.x, 1.6, layout.cama.z));
+    }
     for (const p of interact) {
       const d = Math.hypot(playerPos.x - p.x, playerPos.z - p.z);
       if (d < p.r) consider(p.id, d - 0.5, new THREE.Vector3(p.x, p.markerY, p.z));

@@ -37,7 +37,7 @@ export const MORADORES: Morador[] = [
     amigo: ['Fala, parceiro! Sábado tem racha, hein.', 'Só confio o Golo na sua mão agora.'],
     satisfeito: ['Ficou na régua!', 'Valeu, irmão. Te devo uma.'],
     bravo: ['Vacilou, hein.', 'Assim não dá, parceiro.'],
-    beneficios: [{ coracoes: 2, id: 'racha', texto: 'Racha da madrugada: libera as corridas depois do expediente.' }],
+    beneficios: [{ coracoes: 2, id: 'racha', texto: 'Racha da noite: libera as corridas depois do expediente.' }],
   },
   {
     id: 'nonato', nome: 'Seu Nonato', carId: 'hylander',
