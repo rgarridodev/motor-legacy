@@ -5,7 +5,7 @@ import { useGame } from '../game/store';
 import { bayDoElevador, useLayout } from '../game/layout';
 import { CARS_BY_ID, PROJECT_CAR, projectStats } from '../game/data';
 import { CarModel } from './CarModel';
-import { Garage } from './Garage';
+import { BlocoAtual } from './Garage';
 import { InteractMarker, Player } from './Player';
 
 function GameClock() {
@@ -16,17 +16,21 @@ function GameClock() {
 /** Carros dos clientes, um em cada elevador: entram de frente, vindo da rua. */
 function ClientCars() {
   const jobs = useGame((s) => s.jobs);
-  return <>{jobs.map((j) => <ArrivingCar key={j.id} carId={j.carId} elevador={j.elevador} />)}</>;
+  return <>{jobs.map((j) => <ArrivingCar key={j.id} jobId={j.id} carId={j.carId} elevador={j.elevador} />)}</>;
 }
 
-function ArrivingCar({ carId, elevador }: { carId: string; elevador: number }) {
+/** Carros que já terminaram de entrar: ao voltar para a oficina, eles já estão no elevador. */
+const jaEntraram = new Set<number>();
+
+function ArrivingCar({ jobId, carId, elevador }: { jobId: number; carId: string; elevador: number }) {
   const ref = useRef<THREE.Group>(null);
-  const t = useRef(0);
+  const t = useRef(jaEntraram.has(jobId) ? 1 : 0);
   const bayA = useLayout((s) => bayDoElevador(s.layout, elevador));
   const porta = useLayout((s) => s.layout.porta);
   useFrame((_, dt) => {
     if (!ref.current) return;
     t.current = Math.min(1, t.current + dt / 2.6);
+    if (t.current >= 1) jaEntraram.add(jobId);
     const e = 1 - Math.pow(1 - t.current, 3);
     ref.current.position.x = THREE.MathUtils.lerp(porta.x, bayA.x, e);
     ref.current.position.z = THREE.MathUtils.lerp(porta.z, bayA.z, e);
@@ -63,13 +67,14 @@ function ProjectCar() {
 }
 
 export function World() {
-  const area = useGame((s) => s.area);
+  // os carros da oficina só aparecem quando a oficina já está montada (o layout dela carregou)
+  const area = useLayout((s) => s.layout.area);
   return (
     <>
       <GameClock />
-      {area === 'oficina' && <Garage />}
-      <ClientCars />
-      <ProjectCar />
+      <BlocoAtual />
+      {area === 'oficina' && <ClientCars />}
+      {area === 'oficina' && <ProjectCar />}
       <Player />
       <InteractMarker />
     </>

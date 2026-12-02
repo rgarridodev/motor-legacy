@@ -336,3 +336,48 @@ kbd {
 .sono-op span { font-size: 13px; opacity: 0.8; }
 .sono-op .sono-dia { color: #ffb37a; opacity: 1; }
 .manha-titulo { grid-column: 1 / -1; margin: 4px 0 0; font-size: 14px; opacity: 0.8; }
+
+/* fase 2a: minimapa e mapa do bairro */
+.minimapa { position: absolute; left: 14px; bottom: 14px; background: rgba(20, 22, 26, 0.88); border-radius: 10px; padding: 6px; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
+.minimapa canvas { display: block; border-radius: 6px; }
+.minimapa-nome { font-size: 11px; font-weight: 700; color: #e9e3cf; padding: 2px 4px 6px; max-width: 176px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mapa { display: grid; grid-template-columns: 28px 1fr; grid-template-rows: auto 1fr; gap: 6px; }
+.mapa-fora { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; text-align: center; }
+.mapa-norte { grid-column: 2; }
+.mapa-oeste { grid-column: 1; grid-row: 2; writing-mode: vertical-rl; transform: rotate(180deg); align-self: center; }
+.mapa-grade { grid-column: 2; grid-row: 2; display: grid; gap: 6px; }
+.mapa-bloco { min-height: 92px; border-radius: 8px; background: #2c3138; border: 1px solid #3d444d; padding: 10px; display: grid; align-content: center; gap: 4px; text-align: center; font-weight: 600; }
+.mapa-bloco.apagado { opacity: 0.35; }
+.mapa-bloco.aqui { border: 2px solid var(--accent); background: #3a2f27; }
+.mapa-bloco em { font-style: normal; font-size: 11px; color: var(--accent); }
+.mapa-bloco small { font-size: 10px; color: var(--muted); font-weight: 500; }
+@media (max-width: 720px) { .minimapa canvas { width: 120px; height: 120px; } }
+
+/* fase 2a: menu principal */
+.menu-principal { position: absolute; right: 14px; bottom: 14px; width: 268px; display: grid; gap: 10px; padding: 14px;
+  background: linear-gradient(160deg, rgba(34, 38, 46, 0.96), rgba(20, 22, 26, 0.96)); border: 1px solid rgba(255, 138, 61, 0.35);
+  border-radius: 16px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); z-index: 20; }
+.mp-linha { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.mp-hora { font-size: 30px; font-weight: 800; letter-spacing: 0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+.mp-hora.late { color: #e06a5a; }
+.mp-dia { font-size: 11px; color: #aab1ba; margin-top: 4px; }
+.mp-dia .open { color: #5fd38a; font-weight: 700; }
+.mp-dia .closed { color: #e06a5a; font-weight: 700; }
+.mp-dinheiro { font-size: 20px; font-weight: 800; color: #5fd38a; background: rgba(95, 211, 138, 0.1); padding: 6px 10px; border-radius: 10px; font-variant-numeric: tabular-nums; }
+.mp-energia { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; font-size: 11px; color: #aab1ba; }
+.mp-energia .energia-bar { width: auto; margin: 0; }
+.mp-energia b { color: #e9e3cf; font-size: 11px; }
+.mp-grupo { display: grid; gap: 6px; }
+.mp-rotulo { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #8b939d; }
+.mp-botoes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: rgba(255, 255, 255, 0.05); padding: 3px; border-radius: 10px; }
+.mp-btn { border: 0; background: transparent; color: #c9ced4; font: inherit; font-size: 12px; font-weight: 600; padding: 6px 4px; border-radius: 8px; cursor: pointer; }
+.mp-btn:hover { background: rgba(255, 255, 255, 0.08); }
+.mp-btn.on { background: var(--accent); color: #16181c; }
+.mp-construcao { display: flex; justify-content: space-between; align-items: center; border: 1px solid rgba(255, 138, 61, 0.6); background: rgba(255, 138, 61, 0.15);
+  color: #ffd8bd; font: inherit; font-weight: 700; font-size: 13px; padding: 9px 12px; border-radius: 10px; cursor: pointer; }
+.mp-construcao small { font-size: 11px; font-weight: 500; opacity: 0.85; }
+.mp-construcao.travado { border-color: rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04); color: #8b939d; }
+.hud-prompt { bottom: 74px; }
+@media (max-width: 720px) { .menu-principal { width: 220px; } }
+.limpeza-custos { display: grid; gap: 6px; margin: 12px 0 0; padding-left: 18px; }
+.limpeza-custos .falta { color: #e06a5a; }

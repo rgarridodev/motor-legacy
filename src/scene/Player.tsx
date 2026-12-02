@@ -1,23 +1,42 @@
 import { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { useGame } from '../game/store';
+import { oficinaAberta, useGame } from '../game/store';
 import type { NearbyId } from '../game/store';
-import { bayDoElevador, carBox, dentro, distToBox, useLayout } from '../game/layout';
+import { bayDoElevador, carBox, distToBox, useLayout } from '../game/layout';
+import { aberturaEm } from '../game/blocos';
+import type { Direcao } from '../game/blocos';
 import type { Box } from '../game/layout';
 import { CARS_BY_ID, PROJECT_CAR } from '../game/data';
 import { carDims } from './CarModel';
+import { PARTES_DA_CASA, deslocar, proximaParte } from '../game/casa';
 
 const SPEED = 4.2;
 const RUN = 1.6;
 const RADIUS = 0.35;
-const CAM_OFFSET = new THREE.Vector3(0, 12.5, 10.5);
+/** Câmera: altura e distância no zoom 1, quanto gira por segundo e os limites do zoom. */
+const CAM_ALTURA = 12.5;
+const CAM_DIST = 10.5;
+const CAM_GIRO = 1.8;
+const ZOOM_MIN = 0.45;
+const ZOOM_MAX = 1.7;
+/** Estado da câmera orbital (setas): ângulo em volta do mecânico e zoom. 0 = olhando do sul. */
+export const cameraOrbita = { giro: 0, zoom: 1 };
 
 /** Posição do jogador compartilhada com o marcador de interação. */
 export const playerPos = new THREE.Vector3(0, 0, 4);
 export const markerTarget = { pos: new THREE.Vector3(), visible: false };
 
 const keys = new Set<string>();
+
+/** Posição da câmera: em volta do mecânico, no ângulo e no zoom das setas. */
+function cameraAlvo(p: THREE.Vector3) {
+  const { giro, zoom } = cameraOrbita;
+  return new THREE.Vector3(p.x + Math.sin(giro) * CAM_DIST * zoom, CAM_ALTURA * zoom, p.z + Math.cos(giro) * CAM_DIST * zoom);
+}
+
+/** Uma caixa de colisão que o mecânico está ocupando agora (ex.: o portão fechou em cima dele). */
+const ocupando = (bx: Box) => playerPos.x > bx.minX - RADIUS && playerPos.x < bx.maxX + RADIUS && playerPos.z > bx.minZ - RADIUS && playerPos.z < bx.maxZ + RADIUS;
 
 function hits(x: number, z: number, boxes: Box[]) {
   return boxes.some((b) => x > b.minX - RADIUS && x < b.maxX + RADIUS && z > b.minZ - RADIUS && z < b.maxZ + RADIUS);
@@ -32,8 +51,6 @@ export function Player() {
   const heading = useRef(Math.PI);
   const walkT = useRef(0);
   const layoutAtual = useRef<string>('');
-  /** Passagem por onde o mecânico saiu da última área. */
-  const passagemUsada = useRef<string | null>(null);
   const { camera } = useThree();
 
   useEffect(() => {
@@ -43,7 +60,7 @@ export function Player() {
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     window.addEventListener('blur', blur);
-    camera.position.copy(playerPos).add(CAM_OFFSET);
+    camera.position.copy(cameraAlvo(playerPos));
     camera.lookAt(playerPos);
     return () => {
       window.removeEventListener('keydown', down);
@@ -58,24 +75,43 @@ export function Player() {
     if (!g) return;
     const state = useGame.getState();
     const layout = useLayout.getState().layout;
-    const { room: ROOM, bayB: BAY_B, colliders, interact, entrada, origem, saidas, chegadas } = layout;
-    // trocou a área ou a oficina: aparece na chegada da passagem usada, ou na entrada
+    const { room: ROOM, bayB: BAY_B, colliders, interact, entrada, origem } = layout;
+    // trocou de bloco (ou a oficina trocou de arquivo): aparece do outro lado da borda, ou na entrada
     if (state.area !== layout.area) return;
     const chave = `${layout.area}:${origem}`;
     if (layoutAtual.current !== chave) {
       layoutAtual.current = chave;
-      const chegada = (passagemUsada.current && chegadas[passagemUsada.current]) || entrada;
-      playerPos.set(chegada.x, 0, chegada.z);
-      passagemUsada.current = null;
-      camera.position.copy(playerPos).add(CAM_OFFSET);
+      const chegada = state.chegada ?? entrada;
+      playerPos.set(
+        THREE.MathUtils.clamp(chegada.x, ROOM.minX, ROOM.maxX),
+        0,
+        THREE.MathUtils.clamp(chegada.z, ROOM.minZ, ROOM.maxZ),
+      );
+      if (state.chegada) useGame.setState({ chegada: null });
+      camera.position.copy(cameraAlvo(playerPos));
     }
 
-    // carros também bloqueiam
+    // carros também bloqueiam (por enquanto, só os da oficina)
+    const naOficina = layout.area === 'oficina';
     const boxes = [...colliders];
     const projDims = carDims(PROJECT_CAR);
     const projBox = carBox(BAY_B.x, BAY_B.z, BAY_B.rot, projDims.len, projDims.wid);
-    boxes.push(projBox);
-    const clientes = state.jobs.map((j) => {
+    if (naOficina) boxes.push(projBox);
+    // portões fechados e partes da casa ainda sujas também bloqueiam
+    for (const p of layout.portoes) {
+      const aberto = p.id === 'oficina' ? oficinaAberta(state.minutes) : state.portaoGaragem;
+      if (!aberto && !ocupando(p.box)) boxes.push(p.box);
+    }
+    if (layout.deslocamento) {
+      for (const parte of PARTES_DA_CASA) {
+        if (state.casaLimpa.includes(parte.id)) continue;
+        for (const c of parte.caixas) {
+          const bx = deslocar(c, layout.deslocamento);
+          if (!ocupando(bx)) boxes.push(bx);
+        }
+      }
+    }
+    const clientes = (naOficina ? state.jobs : []).map((j) => {
       const bay = bayDoElevador(layout, j.elevador);
       const d = carDims(CARS_BY_ID[j.carId]);
       const box = carBox(bay.x, bay.z, bay.rot, d.len, d.wid);
@@ -83,16 +119,28 @@ export function Player() {
       return { id: j.id, bay, box };
     });
 
-    // movimento
-    let mx = 0;
-    let mz = 0;
-    if (!state.panel && !state.transicao) {
-      if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+    // câmera nas setas: ← → giram, ↑ ↓ aproximam e afastam (nunca movem o mecânico)
+    if (!state.panel) {
+      if (keys.has('ArrowLeft')) cameraOrbita.giro -= CAM_GIRO * dt;
+      if (keys.has('ArrowRight')) cameraOrbita.giro += CAM_GIRO * dt;
+      if (keys.has('ArrowUp')) cameraOrbita.zoom = Math.max(ZOOM_MIN, cameraOrbita.zoom - 0.9 * dt);
+      if (keys.has('ArrowDown')) cameraOrbita.zoom = Math.min(ZOOM_MAX, cameraOrbita.zoom + 0.9 * dt);
     }
-    const moving = mx !== 0 || mz !== 0;
+
+    // movimento: só WASD, na direção da tela (W anda para onde a câmera olha)
+    let sx = 0;
+    let sz = 0;
+    if (!state.panel && !state.transicao) {
+      if (keys.has('KeyW')) sz -= 1;
+      if (keys.has('KeyS')) sz += 1;
+      if (keys.has('KeyA')) sx -= 1;
+      if (keys.has('KeyD')) sx += 1;
+    }
+    const cg = Math.cos(cameraOrbita.giro);
+    const sg = Math.sin(cameraOrbita.giro);
+    const mx = sx * cg + sz * sg;
+    const mz = -sx * sg + sz * cg;
+    const moving = sx !== 0 || sz !== 0;
     if (moving) {
       const len = Math.hypot(mx, mz);
       const speed = SPEED * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN : 1);
@@ -103,16 +151,19 @@ export function Player() {
       if (!hits(cx, playerPos.z, boxes)) playerPos.x = cx;
       if (!hits(playerPos.x, cz, boxes)) playerPos.z = cz;
 
-      // passagem para outra área
-      const saida = saidas.find((sd) => dentro(playerPos.x, playerPos.z, sd.box));
-      if (saida) {
-        if (state.irPara(saida.passagem)) passagemUsada.current = saida.passagem;
-        else {
-          // fechada: dá um passo para trás
-          playerPos.x -= (mx / len) * 1.2;
-          playerPos.z -= (mz / len) * 1.2;
-          keys.clear();
-        }
+      // borda do bloco: atravessa para o vizinho se ali for uma abertura
+      const BORDA = 0.05;
+      let dir: Direcao | null = null;
+      if (mx > 0.3 && playerPos.x >= ROOM.maxX - BORDA) dir = 'leste';
+      else if (mx < -0.3 && playerPos.x <= ROOM.minX + BORDA) dir = 'oeste';
+      else if (mz < -0.3 && playerPos.z <= ROOM.minZ + BORDA) dir = 'norte';
+      else if (mz > 0.3 && playerPos.z >= ROOM.maxZ - BORDA) dir = 'sul';
+      const coord = dir === 'norte' || dir === 'sul' ? playerPos.x : playerPos.z;
+      if (dir && aberturaEm(layout.area, dir, coord) && !state.irPara(dir, playerPos.x, playerPos.z)) {
+        // caminho fechado: dá um passo para trás
+        playerPos.x -= (mx / len) * 1.2;
+        playerPos.z -= (mz / len) * 1.2;
+        keys.clear();
       }
 
       const target = Math.atan2(mx, mz);
@@ -134,13 +185,8 @@ export function Player() {
     g.position.y = moving ? Math.abs(Math.sin(walkT.current)) * 0.05 : 0;
 
     // câmera
-    const camTarget = playerPos.clone().add(CAM_OFFSET);
-    const cx0 = (ROOM.minX + ROOM.maxX) / 2;
-    const half = Math.max(0, (ROOM.maxX - ROOM.minX) / 2 - 4.5);
-    camTarget.x = THREE.MathUtils.clamp(camTarget.x, cx0 - half, cx0 + half);
-    camera.position.lerp(camTarget, Math.min(1, dt * 5));
-    const look = new THREE.Vector3(camera.position.x - CAM_OFFSET.x, 0.8, camera.position.z - CAM_OFFSET.z);
-    camera.lookAt(look);
+    camera.position.lerp(cameraAlvo(playerPos), Math.min(1, dt * 6));
+    camera.lookAt(playerPos.x, 0.8, playerPos.z);
 
     // o que está perto para interagir
     type Perto = { id: NearbyId; d: number; pos: THREE.Vector3; jobId: number | null };
@@ -152,12 +198,23 @@ export function Player() {
       const d = distToBox(playerPos.x, playerPos.z, c.box);
       if (d < 1.7) consider('clientCar', d, new THREE.Vector3(c.bay.x, 2.4, c.bay.z), c.id);
     }
-    if (distToBox(playerPos.x, playerPos.z, projBox) < 1.7) {
+    if (naOficina && distToBox(playerPos.x, playerPos.z, projBox) < 1.7) {
       consider('projectCar', distToBox(playerPos.x, playerPos.z, projBox), new THREE.Vector3(BAY_B.x, 2.3, BAY_B.z));
     }
     if (layout.cama) {
       const d = Math.hypot(playerPos.x - layout.cama.x, playerPos.z - layout.cama.z);
       if (d < 2.2) consider('cama', d - 1, new THREE.Vector3(layout.cama.x, 1.6, layout.cama.z));
+    }
+    for (const p of layout.interruptores) {
+      const d = Math.hypot(playerPos.x - p.x, playerPos.z - p.z);
+      if (d < 1.4) consider('interruptor', d - 0.4, new THREE.Vector3(p.x, 2, p.z));
+    }
+    const parte = layout.deslocamento ? proximaParte(state.casaLimpa) : null;
+    if (parte && layout.deslocamento) {
+      const px = parte.ponto.x + layout.deslocamento.x;
+      const pz = parte.ponto.z + layout.deslocamento.z;
+      const d = Math.hypot(playerPos.x - px, playerPos.z - pz);
+      if (d < 1.8) consider('limpeza', d - 0.4, new THREE.Vector3(px, 1.8, pz));
     }
     for (const p of interact) {
       const d = Math.hypot(playerPos.x - p.x, playerPos.z - p.z);

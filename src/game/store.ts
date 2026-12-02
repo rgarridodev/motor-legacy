@@ -7,7 +7,9 @@ import { MORADORES, MORADORES_BY_ID, coracoes, temBeneficio } from './moradores'
 import { MEMORIA_DA_RESTAURACAO } from './historia';
 import { CORRIDAS_BY_ID } from './corridas';
 import { useLayout } from './layout';
-import { AREAS, destinoDa } from './areas';
+import { BLOCOS_BY_ID, FORA_DA_GRADE, posicaoDeChegada, vizinho } from './blocos';
+import type { Direcao } from './blocos';
+import { PARTES_BY_ID, casaToda, proximaParte } from './casa';
 
 // O relógio conta minutos desde a meia-noite do dia atual e passa de 24:00 até você dormir
 // (25:30 = 01:30 da madrugada). O dia só vira quando o sono passa da meia-noite, ou às 02:00.
@@ -38,8 +40,10 @@ const SAVE_KEY_V2 = 'motor-legacy-save-v2';
 const SAVE_VERSION = 3;
 
 export type PanelId =
-  | 'intro' | 'job' | 'entrega' | 'shop' | 'project' | 'skills' | 'summary' | 'diario' | 'cidade' | 'racha' | 'cama' | 'manha';
-export type NearbyId = 'clientCar' | 'projectCar' | 'computer' | 'shelf' | 'ponto' | 'cama';
+  | 'intro' | 'job' | 'entrega' | 'shop' | 'project' | 'skills' | 'summary' | 'diario' | 'cidade' | 'racha' | 'cama' | 'manha' | 'mapa' | 'limpeza';
+export type NearbyId = 'clientCar' | 'projectCar' | 'computer' | 'shelf' | 'ponto' | 'cama' | 'interruptor' | 'limpeza';
+/** Como as paredes aparecem, como no The Sims. */
+export type ModoParedes = 'altas' | 'baixas' | 'cortadas';
 /** Cochilo de 1h ou 2h, ou dormir até as 06:00. */
 export type Sono = 1 | 2 | 'ate6';
 export interface DayStats { ganho: number; gasto: number; servicos: number; xp: number }
@@ -85,8 +89,18 @@ interface SaveData {
   jobs: Job[];
   /** Quantos elevadores a oficina tem liberados. */
   elevadores: number;
-  /** Área onde o mecânico está. */
+  /** Bloco da grade onde o mecânico está (ver game/blocos.ts). */
   area: string;
+  /** Blocos por onde o mecânico já passou (os outros aparecem apagados no mapa). */
+  visitados: string[];
+  /** O mapa do bairro (tecla M) é conquistado no jogo; até lá, só o minimapa. */
+  temMapa: boolean;
+  /** Modo das paredes da construção (altas, baixas ou cortadas). */
+  paredes: ModoParedes;
+  /** Portão da garagem aberto (abre e fecha pelo interruptor). */
+  portaoGaragem: boolean;
+  /** Partes da casa já limpas (ver game/casa.ts). */
+  casaLimpa: string[];
   jobCounter: number;
   lastMorador: string | null;
   nextClientAt: number;
@@ -112,13 +126,20 @@ interface GameState extends SaveData {
   nearbyJob: number | null;
   /** Serviço aberto no painel. */
   jobAberto: number | null;
-  /** Tela escurecendo para trocar de área. */
+  /** Tela escurecendo para trocar de bloco. */
   transicao: boolean;
+  /** Onde o mecânico aparece no bloco novo (null: na entrada do bloco). */
+  chegada: { x: number; z: number } | null;
   toasts: Toast[];
   memoriaFila: string[];
   tick: (dt: number) => void;
   setNearby: (n: NearbyId | null, jobId?: number | null) => void;
-  irPara: (passagem: string) => boolean;
+  /** Atravessa a borda do bloco na direção dada, a partir da posição (x, z). Falso se o caminho está fechado. */
+  irPara: (dir: Direcao, x: number, z: number) => boolean;
+  setParedes: (m: ModoParedes) => void;
+  alternarPortaoGaragem: () => void;
+  limparParte: () => void;
+  modoConstrucao: () => void;
   openPanel: (p: PanelId) => void;
   closePanel: () => void;
   interact: () => void;
@@ -153,6 +174,11 @@ const defaults = (): SaveData => ({
   jobs: [],
   elevadores: 1,
   area: 'oficina',
+  visitados: ['oficina'],
+  temMapa: false,
+  paredes: 'cortadas',
+  portaoGaragem: false,
+  casaLimpa: [],
   jobCounter: 0,
   lastMorador: null,
   nextClientAt: DAY_START + 10,
@@ -194,8 +220,9 @@ function load(): SaveData {
       project: { ...base.project, ...data.project },
       amizade: { ...base.amizade, ...data.amizade },
     };
-    // área que deixou de existir ou fechou: volta para a oficina
-    if (!AREAS[merged.area]?.aberta) merged.area = 'oficina';
+    // bloco que deixou de existir ou fechou (ou a área antiga 'bairro'): volta para a oficina
+    if (!BLOCOS_BY_ID[merged.area]?.pronto) merged.area = 'oficina';
+    if (!merged.visitados.includes(merged.area)) merged.visitados = [...merged.visitados, merged.area];
     return merged;
   } catch {
     return base;
@@ -205,7 +232,7 @@ function load(): SaveData {
 function persist(s: SaveData) {
   const keys: (keyof SaveData)[] = [
     'versao', 'day', 'minutes', 'money', 'reputation', 'honra', 'skills', 'inventory', 'jobs', 'elevadores', 'area', 'jobCounter', 'lastMorador',
-    'nextClientAt', 'project', 'amizade', 'memorias', 'retornos', 'vitorias', 'corridaFeitaHoje', 'dayStats', 'avisos', 'introSeen',
+    'nextClientAt', 'project', 'amizade', 'memorias', 'retornos', 'vitorias', 'corridaFeitaHoje', 'dayStats', 'avisos', 'introSeen', 'visitados', 'temMapa', 'paredes', 'portaoGaragem', 'casaLimpa',
     'energia', 'ontem',
   ];
   const data = Object.fromEntries(keys.map((k) => [k, s[k]]));
@@ -489,6 +516,7 @@ export const useGame = create<GameState>((set, get) => {
     nearbyJob: null,
     jobAberto: null,
     transicao: false,
+    chegada: null,
     toasts: [],
     memoriaFila: [],
     toast,
@@ -524,19 +552,25 @@ export const useGame = create<GameState>((set, get) => {
       if (s.nearby !== n || s.nearbyJob !== jobId) set({ nearby: n, nearbyJob: jobId });
     },
 
-    irPara: (passagem) => {
+    irPara: (dir, x, z) => {
       const s = get();
-      const destino = destinoDa(passagem, s.area);
-      if (!destino || !AREAS[destino]?.aberta) {
-        toast('A rua continua, mas o bairro ainda não abriu.');
+      if (s.transicao) return true;
+      const destino = vizinho(s.area, dir);
+      if (!destino) {
+        toast(`Daqui em diante é ${FORA_DA_GRADE[dir]}. Ainda não dá para ir.`);
+        return false;
+      }
+      if (!destino.pronto) {
+        toast(`${destino.nome}: ainda em obras.`);
         return false;
       }
       set({ transicao: true });
       setTimeout(() => {
-        set({ area: destino, nearby: null, nearbyJob: null });
+        const visitados = s.visitados.includes(destino.id) ? s.visitados : [...get().visitados, destino.id];
+        set({ area: destino.id, chegada: posicaoDeChegada(dir, x, z), visitados, nearby: null, nearbyJob: null });
         save();
-        setTimeout(() => set({ transicao: false }), 250);
-      }, 350);
+        setTimeout(() => set({ transicao: false }), 200);
+      }, 220);
       return true;
     },
     openPanel: (p) => set({ panel: p }),
@@ -562,7 +596,43 @@ export const useGame = create<GameState>((set, get) => {
         case 'shelf': set({ panel: 'shop' }); break;
         case 'ponto': set({ panel: 'summary' }); break;
         case 'cama': set({ panel: 'cama' }); break;
+        case 'interruptor': get().alternarPortaoGaragem(); break;
+        case 'limpeza': if (proximaParte(s.casaLimpa)) set({ panel: 'limpeza' }); break;
       }
+    },
+
+    setParedes: (m) => { set({ paredes: m }); save(); },
+
+    alternarPortaoGaragem: () => {
+      const aberto = !get().portaoGaragem;
+      set({ portaoGaragem: aberto });
+      toast(aberto ? 'Portão da garagem abrindo.' : 'Portão da garagem fechando.');
+      save();
+    },
+
+    limparParte: () => {
+      const s = get();
+      const parte = proximaParte(s.casaLimpa);
+      if (!parte) return;
+      if (s.money < parte.dinheiro) { toast(`Falta dinheiro: a limpeza da ${parte.nome.toLowerCase()} custa ${fmtMoney(parte.dinheiro)}.`, 'bad'); return; }
+      if (!cansar(parte.energia)) return;
+      spend(parte.horas * 60);
+      const casaLimpa = [...get().casaLimpa, parte.id];
+      set((st) => ({
+        casaLimpa,
+        money: st.money - parte.dinheiro,
+        dayStats: { ...st.dayStats, gasto: st.dayStats.gasto + parte.dinheiro },
+        panel: null,
+      }));
+      toast(`${PARTES_BY_ID[parte.id].nome} limpa. Os ratos sumiram dali.`, 'good');
+      if (casaToda(casaLimpa)) toast('A casa está toda limpa! O modo construção foi liberado.', 'level');
+      save();
+    },
+
+    modoConstrucao: () => {
+      const s = get();
+      if (!casaToda(s.casaLimpa)) { toast('Limpe a casa inteira para liberar o modo construção.'); return; }
+      toast('Modo construção: mexer nos móveis e no layout da casa chega na fase 7.');
     },
 
     inspect: (partId) => {

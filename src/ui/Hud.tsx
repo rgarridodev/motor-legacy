@@ -2,11 +2,18 @@ import { useGame, fmtClock, fmtMoney, tituloHonra, oficinaAberta, APAGAO, ENERGI
 import { SKILLS, SKILL_IDS, MAX_LEVEL, xpToNext, CARS_BY_ID } from '../game/data';
 import { MORADORES_BY_ID } from '../game/moradores';
 import { INTERACT_LABELS } from '../game/layout';
+import type { ModoParedes } from '../game/store';
+import { PARTES_DA_CASA, casaToda, proximaParte } from '../game/casa';
 
 function promptFor(nearby: string | null, carName: string | null) {
   if (nearby === 'clientCar') return carName ? `Atender: ${carName}` : 'Elevador vazio';
   if (nearby === 'projectCar') return 'Mexer no Opalus';
   if (nearby === 'cama') return 'Cama: dormir ou cochilar';
+  if (nearby === 'interruptor') return useGame.getState().portaoGaragem ? 'Fechar o portão da garagem' : 'Abrir o portão da garagem';
+  if (nearby === 'limpeza') {
+    const parte = proximaParte(useGame.getState().casaLimpa);
+    return parte ? `Limpar: ${parte.nome.toLowerCase()}` : null;
+  }
   return nearby ? INTERACT_LABELS[nearby as keyof typeof INTERACT_LABELS] ?? null : null;
 }
 
@@ -33,21 +40,9 @@ export function Hud() {
 
   return (
     <>
+      <MenuPrincipal day={day} minute={minute} late={late} aberta={aberta} money={money} energia={energia} pctEnergia={pctEnergia} />
+
       <div className="hud-top">
-        <div className="hud-card">
-          <div className="hud-day">Dia {day}</div>
-          <div className={`hud-clock ${late ? 'late' : ''}`}>{fmtClock(minute)}</div>
-          <div className={`hud-status ${aberta ? 'open' : ''}`}>{aberta ? 'Aberta' : 'Fechada'}</div>
-        </div>
-        <div className="hud-card" title="Trabalhar gasta energia. Durma na cama, no quarto dos fundos.">
-          <div className="hud-label">Energia</div>
-          <div className={`energia-bar ${pctEnergia <= 20 ? 'low' : ''}`}><span style={{ width: `${pctEnergia}%` }} /></div>
-          <div className="hud-energia">{energia}/{ENERGIA_MAX}</div>
-        </div>
-        <div className="hud-card">
-          <div className="hud-label">Caixa</div>
-          <div className="hud-money">{fmtMoney(money)}</div>
-        </div>
         <div className="hud-card">
           <div className="hud-label">Reputação</div>
           <div className="rep-bar"><span style={{ width: `${rep}%` }} /></div>
@@ -89,14 +84,64 @@ export function Hud() {
 
       <div className="hud-help">
         <span><kbd>WASD</kbd> andar</span>
+        <span><kbd>←→</kbd> girar câmera</span>
+        <span><kbd>↑↓</kbd> zoom</span>
         <span><kbd>Shift</kbd> correr</span>
         <span><kbd>E</kbd> usar</span>
         <span><kbd>H</kbd> habilidades</span>
         <span><kbd>C</kbd> bairro</span>
         <span><kbd>J</kbd> diário</span>
+        <span><kbd>M</kbd> mapa</span>
         <span><kbd>Esc</kbd> fechar</span>
       </div>
     </>
+  );
+}
+
+const MODOS: { id: ModoParedes; nome: string; dica: string }[] = [
+  { id: 'altas', nome: 'Altas', dica: 'Paredes inteiras' },
+  { id: 'cortadas', nome: 'Cortadas', dica: 'Só baixam as paredes entre a câmera e você' },
+  { id: 'baixas', nome: 'Baixas', dica: 'Todas as paredes na altura do rodapé' },
+];
+
+/** Menu do canto: dia, hora, dinheiro, energia, modo das paredes e modo construção. */
+function MenuPrincipal({ day, minute, late, aberta, money, energia, pctEnergia }: {
+  day: number; minute: number; late: boolean; aberta: boolean; money: number; energia: number; pctEnergia: number;
+}) {
+  const paredes = useGame((s) => s.paredes);
+  const setParedes = useGame((s) => s.setParedes);
+  const modoConstrucao = useGame((s) => s.modoConstrucao);
+  const limpas = useGame((s) => s.casaLimpa);
+  const liberado = casaToda(limpas);
+  const feitas = PARTES_DA_CASA.filter((p) => limpas.includes(p.id)).length;
+  return (
+    <div className="menu-principal">
+      <div className="mp-linha">
+        <div className="mp-relogio">
+          <div className={`mp-hora ${late ? 'late' : ''}`}>{fmtClock(minute)}</div>
+          <div className="mp-dia">Dia {day} · <span className={aberta ? 'open' : 'closed'}>{aberta ? 'oficina aberta' : 'oficina fechada'}</span></div>
+        </div>
+        <div className="mp-dinheiro">{fmtMoney(money)}</div>
+      </div>
+      <div className="mp-energia" title="Trabalhar e limpar gastam energia. Durma na cama, no quarto.">
+        <span>Energia</span>
+        <div className={`energia-bar ${pctEnergia <= 20 ? 'low' : ''}`}><span style={{ width: `${pctEnergia}%` }} /></div>
+        <b>{energia}/{ENERGIA_MAX}</b>
+      </div>
+      <div className="mp-grupo">
+        <span className="mp-rotulo">Paredes</span>
+        <div className="mp-botoes">
+          {MODOS.map((m) => (
+            <button key={m.id} className={`mp-btn ${paredes === m.id ? 'on' : ''}`} title={m.dica} onClick={() => setParedes(m.id)}>{m.nome}</button>
+          ))}
+        </div>
+      </div>
+      <button className={`mp-construcao ${liberado ? '' : 'travado'}`} onClick={modoConstrucao}
+        title={liberado ? 'Mexer em móveis e no layout da casa' : 'Limpe a casa inteira para liberar'}>
+        <span>{liberado ? '🔨' : '🔒'} Modo construção</span>
+        <small>{liberado ? 'liberado' : `casa limpa: ${feitas}/${PARTES_DA_CASA.length}`}</small>
+      </button>
+    </div>
   );
 }
 

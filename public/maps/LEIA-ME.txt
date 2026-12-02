@@ -1,41 +1,62 @@
-Oficina desenhada fora do código
+Blocos desenhados fora do código
 
-Salve a oficina nova aqui, com este nome exato:
-  public/maps/oficina.glb
+O mundo é uma grade de blocos (3×3 na v0.3). Cada bloco pode ter um .glb seu nesta pasta,
+com o nome exato abaixo. Se o arquivo existir, o jogo usa ele; se não, usa o bloco feito em código.
+Para voltar ao bloco do código, é só tirar (ou renomear) o arquivo.
 
-Se o arquivo existir, o jogo usa ele. Se não existir, usa a oficina feita em código.
-Para voltar à oficina padrão, é só tirar (ou renomear) o arquivo.
+  oficina.glb               Oficina (bloco do meio)
+  bloco-mercado.glb         Mercado do Zé e Casa & Conforto (leste)
+  bloco-edificios.glb       Edifícios Aurora e Primavera (norte)
+  bloco-borracharia.glb     Borracharia do Tião (sul)
+  bloco-industrial.glb      Av. Industrial (oeste)            ainda em obras
+  bloco-ferro-velho.glb     Ferro-velho do Nonato (noroeste)  ainda em obras
+  bloco-praca.glb           Praça e Igreja (nordeste)         ainda em obras
+  bloco-delegacia.glb       Delegacia (sudoeste)              ainda em obras
+  bloco-viaduto.glb         Viaduto / Contorno (sudeste)      ainda em obras
 
 Ponto de partida: abra o jogo com ?exportar no fim do endereço
-(http://localhost:5179/?exportar) e clique em "Baixar a oficina atual".
-O arquivo baixado já vem com todos os marcadores e caixas de colisão.
+(http://localhost:5179/?exportar), vá até o bloco e clique em "Baixar este bloco".
+O arquivo baixado já vem com os marcadores e as caixas de colisão.
+
+Tamanho do bloco (metros, chão na altura 0): x de -32 a 32, z de -28 a 36.
+Norte é -z (o fundo da tela), sul é +z (a câmera olha vindo do sul).
+Um carro tem uns 4,5 m de comprimento e 1,6 a 1,9 m de largura; uma pessoa, 1,8 m de altura.
+
+Bordas e passagens
+  As aberturas de cada borda (rua, viela, portão...) ficam no código, em src/game/blocos.ts,
+  para os dois lados baterem. Nas partes fechadas da borda o jogo põe uma colisão sozinho.
+  Deixe livres, no seu modelo, os trechos das aberturas.
+  Um tipo só de passagem: onde passa gente, passa carro, se couber. Um beco de 1,4 m
+  ou frades a cada 1,4 m barram qualquer carro; uma passagem de 4 m deixa passar.
 
 Marcadores (objetos com estes nomes; maiúsculas e sufixos como ".001" tanto faz):
-  limite        caixa que define até onde o mecânico anda (rua e calçada incluídas).
-                Se faltar, vale o piso, como antes.
+  limite        caixa que define até onde se anda. Cubra o bloco inteiro, senão
+                não dá para chegar nas bordas. Se faltar, vale o piso.
   piso          o chão
-  entrada       onde o mecânico aparece
-  elevador      onde o carro do cliente para (a seta aponta para onde o carro aponta)
-  porta         de onde o carro do cliente vem entrando
-  vaga-opalus   onde fica o Opalus (a seta também conta)
-  computador    loja de peças
-  prateleira    estoque de peças
-  ponto         relógio de ponto (encerrar o dia)
-  colisao-...   caixas onde ninguém anda (ex.: colisao-bancada, e também as paredes).
-                Ficam invisíveis no jogo. Deixe o vão da porta sem caixa.
+  entrada       onde o mecânico aparece ao abrir o jogo neste bloco
+  colisao-...   caixas onde ninguém anda (paredes, prédios, frades). Ficam invisíveis no jogo.
 
-Opcionais:
+Só no bloco da oficina (oficina.glb):
+  O oficina.glb traz só a construção (oficina, garagem e casa). O jogo centraliza os pisos (piso,
+  piso-2...) no bloco, sem mudar o arquivo, e faz a rua e o resto em volta. Não precisa de limite.
+  Paredes (peças altas e finas) viram colisão sozinhas e obedecem ao modo das paredes do menu.
+  Chão plano que sobrar fora dos pisos (ex.: a rua antiga exportada) não é desenhado.
+  portao-...    portões de enrolar (o mais perto da "porta" é o da oficina: abre das 06:00 às 19:00;
+                o outro é o da garagem: abre pelo interruptor). A peça que sobe se chama ...-folha.
+  porta-pequena-...-dobradica   portas que abrem sozinhas quando o mecânico chega perto.
+  interruptor-garagem   opcional. Sem ele, o jogo põe um dentro e outro fora do portão da garagem.
+  A bagunça da casa (sala, cozinha e fundos) fica em src/game/casa.ts, nas medidas do GLB.
+  elevador      onde o carro do cliente para (a seta aponta para onde o carro aponta)
   elevador-2    2º e 3º elevadores (a oficina ganha ao crescer). Use hífen, não "_2".
   elevador-3
-  cama          onde fica a cama (é nela que o mecânico dorme e cochila).
-                Sem ela, não dá para dormir: a oficina padrão já tem.
+  porta         de onde o carro do cliente vem entrando
+  vaga-opalus   onde fica o Opalus (a seta também conta)
+  cama          onde fica a cama (é nela que o mecânico dorme e cochila)
+  computador    loja de peças
+  prateleira    estoque de peças
+  ponto         relógio de ponto
+  Se faltar algum, o jogo avisa e usa a posição da oficina padrão.
 
-Passagens para outras áreas (o mundo é dividido em áreas: oficina, bairro...):
-  saida-<passagem>    caixa no chão; entrar nela leva para a outra área.
-                      Passagens de hoje: oficina-oeste e oficina-leste (pontas da rua).
-  chegada-<passagem>  onde o mecânico aparece quando volta por essa passagem.
-
-Escala: metros, chão na altura 0. Um carro tem uns 4,5 m; uma pessoa, 1,8 m.
-A câmera olha de cima, vindo da frente (+z), então paredes na frente da oficina
-devem ser baixas para não tapar a visão.
-Se faltar algum marcador, o jogo avisa e usa a posição da oficina padrão.
+Os marcadores antigos saida-... e chegada-... não são mais usados (o jogo ignora).
+A câmera olha de cima, vindo do sul, então o que fica na frente (sul) deve ser baixo:
+prédios altos ficam transparentes quando tapam o mecânico só nos blocos feitos em código.

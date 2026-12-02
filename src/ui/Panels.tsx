@@ -14,6 +14,8 @@ import type { SkillId, Upgrade } from '../game/data';
 import { MORADORES, MORADORES_BY_ID, coracoes, temBeneficio, MAX_CORACOES } from '../game/moradores';
 import { MEMORIAS, MEMORIAS_BY_ID } from '../game/historia';
 import { CORRIDAS } from '../game/corridas';
+import { BLOCOS, FORA_DA_GRADE, blocoEm } from '../game/blocos';
+import { PARTES_DA_CASA, proximaParte } from '../game/casa';
 
 function Panel({ title, subtitle, children, footer, wide, onClose }: {
   title: string; subtitle?: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean; onClose?: () => void;
@@ -586,6 +588,62 @@ function SummaryPanel() {
 
 // ------------------------------------------------------------ Cama: cochilo ou noite de sono
 
+/** Mapa do bairro (tecla M): a grade inteira, com o nome de cada bloco e "você está aqui". */
+function MapaPanel() {
+  const s = useGame();
+  const xs = [...new Set(BLOCOS.map((b) => b.gx))].sort((a, b) => a - b);
+  const zs = [...new Set(BLOCOS.map((b) => b.gz))].sort((a, b) => a - b);
+  return (
+    <Panel title="Mapa do bairro" subtitle="Blocos que você ainda não visitou aparecem apagados." onClose={s.closePanel}>
+      <div className="mapa">
+        <div className="mapa-fora mapa-norte">{FORA_DA_GRADE.norte}</div>
+        <div className="mapa-fora mapa-oeste">{FORA_DA_GRADE.oeste}</div>
+        <div className="mapa-grade" style={{ gridTemplateColumns: `repeat(${xs.length}, 1fr)` }}>
+          {zs.flatMap((gz) => xs.map((gx) => {
+            const b = blocoEm(gx, gz);
+            if (!b) return <div key={`${gx},${gz}`} className="mapa-bloco vazio" />;
+            const aqui = b.id === s.area;
+            const visto = s.visitados.includes(b.id);
+            return (
+              <div key={b.id} className={`mapa-bloco ${aqui ? 'aqui' : ''} ${visto ? '' : 'apagado'}`}>
+                <span>{visto || aqui ? b.nome : '?'}</span>
+                {aqui && <em>você está aqui</em>}
+                {!b.pronto && <small>em obras</small>}
+              </div>
+            );
+          }))}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+/** Limpar a próxima parte da casa: mostra o custo em energia, dinheiro e tempo. */
+function LimpezaPanel() {
+  const s = useGame();
+  const parte = proximaParte(s.casaLimpa);
+  if (!parte) return null;
+  const n = PARTES_DA_CASA.indexOf(parte) + 1;
+  const semEnergia = s.energia < parte.energia;
+  const semDinheiro = s.money < parte.dinheiro;
+  return (
+    <Panel title={`Limpar: ${parte.nome}`} subtitle={`Parte ${n} de ${PARTES_DA_CASA.length} da casa`} onClose={s.closePanel}
+      footer={(
+        <>
+          <button className="btn" onClick={s.closePanel}>Agora não</button>
+          <button className="btn btn-primary" disabled={semEnergia || semDinheiro} onClick={s.limparParte}>Limpar</button>
+        </>
+      )}>
+      <p>Entulho, móveis quebrados e ratos por todo lado. Tirar tudo daqui libera a {parte.nome.toLowerCase()} para andar e, mais para a frente, mobiliar.</p>
+      <ul className="limpeza-custos">
+        <li className={semEnergia ? 'falta' : ''}>Energia: <b>{parte.energia}</b> (você tem {Math.round(s.energia)})</li>
+        <li className={semDinheiro ? 'falta' : ''}>Caçamba e material: <b>{fmtMoney(parte.dinheiro)}</b></li>
+        <li>Tempo: <b>{parte.horas} horas</b></li>
+      </ul>
+    </Panel>
+  );
+}
+
 function CamaPanel() {
   const s = useGame();
   const opcoes: { sono: Sono; titulo: string }[] = [
@@ -659,6 +717,8 @@ export function Panels() {
     case 'summary': return <SummaryPanel />;
     case 'cama': return <CamaPanel />;
     case 'manha': return <ManhaPanel />;
+    case 'mapa': return <MapaPanel />;
+    case 'limpeza': return <LimpezaPanel />;
     default: return null;
   }
 }
