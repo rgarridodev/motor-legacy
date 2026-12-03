@@ -11,10 +11,11 @@ import {
   projectStats, xpToNext,
 } from '../game/data';
 import type { SkillId, Upgrade } from '../game/data';
-import { MORADORES, MORADORES_BY_ID, coracoes, temBeneficio, MAX_CORACOES } from '../game/moradores';
+import { AMIZADE_CONVERSA, MORADORES, MORADORES_BY_ID, coracoes, naRua, temBeneficio, MAX_CORACOES } from '../game/moradores';
+import { CONSUMOS, LUGARES_BY_ID, MANCHETES, VITRINE_MOVEIS } from '../game/lugares';
 import { MEMORIAS, MEMORIAS_BY_ID } from '../game/historia';
 import { CORRIDAS } from '../game/corridas';
-import { BLOCOS, FORA_DA_GRADE, blocoEm } from '../game/blocos';
+import { BLOCOS, BLOCOS_BY_ID, FORA_DA_GRADE, blocoEm } from '../game/blocos';
 import { PARTES_DA_CASA, proximaParte } from '../game/casa';
 
 function Panel({ title, subtitle, children, footer, wide, onClose }: {
@@ -428,7 +429,7 @@ function CidadePanel() {
   const reputation = useGame((s) => s.reputation);
   const closePanel = useGame((s) => s.closePanel);
   return (
-    <Panel wide title="O bairro" subtitle={<>Reputação da oficina: <b>{reputation}/100</b></>} onClose={closePanel}>
+    <Panel wide title="O bairro" subtitle={<>Reputação da oficina: <b>{reputation}/100</b> · {MORADORES.length} moradores · converse com eles na rua (E)</>} onClose={closePanel}>
       <HonraBar honra={honra} />
       <div className="moradores">
         {MORADORES.map((m) => {
@@ -438,8 +439,9 @@ function CidadePanel() {
             <div key={m.id} className="morador">
               <div className="morador-head">
                 <b>{m.nome}</b>
-                <span className="morador-car">{CARS_BY_ID[m.carId].nome}</span>
+                <span className="morador-car">{m.cliente === false ? 'não traz carro' : CARS_BY_ID[m.carId].nome}</span>
               </div>
+              <div className="morador-casa">{BLOCOS_BY_ID[m.casa.bloco]?.nome}{m.historia ? <span className="morador-tag">história</span> : null}</div>
               <Hearts pontos={pts} />
               <p className="morador-perfil">{m.perfil}</p>
               {m.beneficios.map((b) => (
@@ -594,7 +596,7 @@ function MapaPanel() {
   const xs = [...new Set(BLOCOS.map((b) => b.gx))].sort((a, b) => a - b);
   const zs = [...new Set(BLOCOS.map((b) => b.gz))].sort((a, b) => a - b);
   return (
-    <Panel title="Mapa do bairro" subtitle="Blocos que você ainda não visitou aparecem apagados." onClose={s.closePanel}>
+    <Panel title="Mapa do bairro" subtitle="Desenhado à mão pelo Tião. Os blocos aparecem no papel conforme você passa por eles." onClose={s.closePanel}>
       <div className="mapa">
         <div className="mapa-fora mapa-norte">{FORA_DA_GRADE.norte}</div>
         <div className="mapa-fora mapa-oeste">{FORA_DA_GRADE.oeste}</div>
@@ -608,7 +610,7 @@ function MapaPanel() {
               <div key={b.id} className={`mapa-bloco ${aqui ? 'aqui' : ''} ${visto ? '' : 'apagado'}`}>
                 <span>{visto || aqui ? b.nome : '?'}</span>
                 {aqui && <em>você está aqui</em>}
-                {!b.pronto && <small>em obras</small>}
+                {visto && !b.pronto && <small>em obras</small>}
               </div>
             );
           }))}
@@ -700,6 +702,105 @@ function ManhaPanel() {
   );
 }
 
+// ------------------------------------------------------------ Conversa na rua
+
+function ConversaPanel() {
+  const s = useGame();
+  const c = s.conversa;
+  if (!c) return null;
+  const m = MORADORES_BY_ID[c.id];
+  const pts = s.amizade[m.id] ?? 0;
+  const proximo = m.beneficios.find((b) => coracoes(pts) < b.coracoes);
+  const primeiroNome = m.nome.replace(/^(Dona|Seu|Dr\.|Pastor|Sargento|Cabo|Professor) /, '').split(' ')[0];
+  return (
+    <Panel title={m.nome} subtitle={<>{m.casa.onde} · <Hearts pontos={pts} small /></>} onClose={s.closePanel}
+      footer={<button className="btn btn-primary" onClick={s.closePanel}>Até mais</button>}>
+      <p className="conversa-fala">“{c.fala}”</p>
+      <p className="hint">
+        {c.ganhou ? `Primeira conversa do dia: +${AMIZADE_CONVERSA} de amizade.` : 'Vocês já conversaram hoje. Amanhã tem mais.'}
+        {proximo?.id.startsWith('memoria:') && ` Com ${proximo.coracoes} corações, ${m.nome} vai te contar uma coisa.`}
+        {proximo?.id === 'mapa' && ` ${primeiroNome} conhece cada rua do bairro.`}
+      </p>
+      <p className="morador-perfil">{m.perfil}</p>
+    </Panel>
+  );
+}
+
+// ------------------------------------------------------------ Lugares do bairro
+
+function LugarPanel() {
+  const s = useGame();
+  const l = s.lugarAberto ? LUGARES_BY_ID[s.lugarAberto] : null;
+  if (!l) return null;
+  const dono = l.dono ? MORADORES_BY_ID[l.dono] : null;
+  const consumos = CONSUMOS.filter((c) => c.lugar === l.id);
+  const predio = l.id === 'aurora' ? 'Aurora' : l.id === 'primavera' ? 'Primavera' : null;
+  const quemMora = predio ? MORADORES.filter((m) => m.casa.bloco === 'edificios' && m.casa.onde.includes(predio)) : [];
+  const ocupados = s.jobs.map((j) => j.moradorId);
+  return (
+    <Panel title={l.nome} subtitle={dono ? <>{dono.nome} · <Hearts pontos={s.amizade[dono.id] ?? 0} small /></> : BLOCOS_BY_ID[l.bloco]?.nome} onClose={s.closePanel}
+      footer={<button className="btn" onClick={s.closePanel}>Sair</button>}>
+      <p>{l.texto}</p>
+
+      {consumos.length > 0 && (
+        <div className="sono-lista">
+          {consumos.map((c) => {
+            const usado = s.consumosHoje.includes(c.id);
+            const caro = s.money < c.preco;
+            return (
+              <button key={c.id} className="sono-op" disabled={usado || caro} onClick={() => s.consumir(c.id)}>
+                <b>{c.nome}{c.preco ? ` · ${fmtMoney(c.preco)}` : ''}</b>
+                <span>{c.desc} +{c.energia} de energia, {fmtDuration(c.minutos)}.</span>
+                {usado && <span className="sono-dia">Já foi hoje. Amanhã tem de novo.</span>}
+              </button>
+            );
+          })}
+          <p className="hint">Energia agora: {Math.round(s.energia)}/{ENERGIA_MAX}. Cada um vale uma vez por dia.</p>
+        </div>
+      )}
+
+      {quemMora.length > 0 && (
+        <div className="lugar-lista">
+          <h3>Quem mora aqui</h3>
+          {quemMora.map((m) => (
+            <div key={m.id} className="lugar-linha">
+              <b>{m.nome}</b> <Hearts pontos={s.amizade[m.id] ?? 0} small />
+              <span className="hint">{ocupados.includes(m.id) ? 'esperando o carro na sua oficina' : naRua(s.minutes) ? 'na calçada' : 'em casa'}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {l.id === 'conforto' && (
+        <div className="lugar-lista">
+          <h3>Vitrine</h3>
+          {VITRINE_MOVEIS.map((v) => (
+            <div key={v.nome} className="lugar-linha"><b>{v.nome}</b><span className="hint">{fmtMoney(v.preco)}</span></div>
+          ))}
+          <p className="hint">“Entrega só quando a casa estiver pronta pra receber”, diz o vendedor. Limpe a casa toda primeiro.</p>
+        </div>
+      )}
+      {l.id === 'turbo' && (
+        <p className="hint">{s.vitorias.includes('vini') ? 'Desde o racha, o Vini te cumprimenta pelo nome.' : 'O Golo preto do Vini é o carro mais rápido do bairro. Todo mundo sabe.'}</p>
+      )}
+      {l.id === 'ferro-velho' && (
+        <>
+          <p className="hint">{temBeneficio(s.amizade, 'desconto') ? 'O Nonato faz 15% de desconto nas suas peças.' : 'Com 3 corações, o Nonato faz desconto nas suas peças.'}</p>
+          <p className="hint">Sucatas à venda: o caminhão da semana ainda não chegou.</p>
+        </>
+      )}
+      {l.id === 'delegacia' && <p className="hint">Atenção da polícia no bairro: tranquila. Por enquanto.</p>}
+      {l.id === 'banca' && (
+        <>
+          <p className="conversa-fala">Manchete de hoje: “{MANCHETES[s.day % MANCHETES.length]}”</p>
+          {!s.temMapa && <p className="hint">Mapa do bairro? “Esgotou faz anos. Pergunta pro Tião da borracharia, ele conhece cada buraco.”</p>}
+        </>
+      )}
+      {l.id === 'borracharia' && <p className="hint">Calibragem é de graça para vizinho.{!s.temMapa ? ' O Tião diz que desenha um mapa para quem for camarada.' : ''}</p>}
+    </Panel>
+  );
+}
+
 export function Panels() {
   const panel = useGame((s) => s.panel);
   const mode = useGame((s) => s.mode);
@@ -719,6 +820,8 @@ export function Panels() {
     case 'manha': return <ManhaPanel />;
     case 'mapa': return <MapaPanel />;
     case 'limpeza': return <LimpezaPanel />;
+    case 'conversa': return <ConversaPanel />;
+    case 'lugar': return <LugarPanel />;
     default: return null;
   }
 }

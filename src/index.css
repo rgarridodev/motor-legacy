@@ -381,3 +381,13 @@ kbd {
 @media (max-width: 720px) { .menu-principal { width: 220px; } }
 .limpeza-custos { display: grid; gap: 6px; margin: 12px 0 0; padding-left: 18px; }
 .limpeza-custos .falta { color: #e06a5a; }
+
+/* fase 2b: moradores na rua e lugares do bairro */
+.morador-casa { font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.morador-tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #ffb37a; border: 1px solid rgba(255,138,61,0.4); border-radius: 6px; padding: 1px 6px; }
+.conversa-fala { font-size: 17px; line-height: 1.5; margin: 4px 0 10px; font-style: italic; }
+.lugar-lista { display: grid; gap: 6px; margin-top: 14px; }
+.lugar-lista h3 { margin: 0 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.lugar-linha { display: flex; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel-2); border-radius: 8px; padding: 8px 12px; }
+.sono-op:disabled { opacity: 0.5; cursor: default; }
+.sono-op:disabled:hover { border-color: rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); }

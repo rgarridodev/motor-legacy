@@ -11,6 +11,8 @@ import { CARS_BY_ID, PROJECT_CAR } from '../game/data';
 import { carDims } from './CarModel';
 import { PARTES_DA_CASA, deslocar, proximaParte } from '../game/casa';
 import { transitoAgora } from '../game/transito';
+import { moradoresNaRua } from '../game/moradores';
+import { LUGARES, pontoDoLugar } from '../game/lugares';
 
 const SPEED = 4.2;
 const RUN = 1.6;
@@ -105,6 +107,12 @@ export function Player() {
     }
     // carros andando na rua (se um parou em cima do mecânico, ele consegue sair)
     for (const c of transitoAgora.caixas) if (!ocupando(c)) boxes.push(c);
+    // moradores parados na rua
+    const vizinhos = moradoresNaRua(layout.area, Math.floor(state.minutes / 15) * 15, state.jobs.map((j) => j.moradorId));
+    for (const m of vizinhos) {
+      const bx = { minX: m.casa.x - 0.25, maxX: m.casa.x + 0.25, minZ: m.casa.z - 0.25, maxZ: m.casa.z + 0.25 };
+      if (!ocupando(bx)) boxes.push(bx);
+    }
     if (layout.deslocamento) {
       for (const parte of PARTES_DA_CASA) {
         if (state.casaLimpa.includes(parte.id)) continue;
@@ -192,11 +200,21 @@ export function Player() {
     camera.lookAt(playerPos.x, 0.8, playerPos.z);
 
     // o que está perto para interagir
-    type Perto = { id: NearbyId; d: number; pos: THREE.Vector3; jobId: number | null };
+    type Perto = { id: NearbyId; d: number; pos: THREE.Vector3; jobId: number | null; alvo: string | null };
     let best: Perto | null = null;
-    const consider = (id: NearbyId, d: number, pos: THREE.Vector3, jobId: number | null = null) => {
-      if (!best || d < best.d) best = { id, d, pos, jobId };
+    const consider = (id: NearbyId, d: number, pos: THREE.Vector3, jobId: number | null = null, alvo: string | null = null) => {
+      if (!best || d < best.d) best = { id, d, pos, jobId, alvo };
     };
+    for (const m of vizinhos) {
+      const d = Math.hypot(playerPos.x - m.casa.x, playerPos.z - m.casa.z);
+      if (d < 2) consider('morador', d - 0.3, new THREE.Vector3(m.casa.x, 2.35, m.casa.z), null, m.id);
+    }
+    for (const l of LUGARES) {
+      if (l.bloco !== layout.area) continue;
+      const p = pontoDoLugar(l);
+      const d = Math.hypot(playerPos.x - p.x, playerPos.z - p.z);
+      if (d < 1.5) consider('lugar', d - 0.2, new THREE.Vector3(l.porta.x, 2.9, l.porta.z), null, l.id);
+    }
     for (const c of clientes) {
       const d = distToBox(playerPos.x, playerPos.z, c.box);
       if (d < 1.7) consider('clientCar', d, new THREE.Vector3(c.bay.x, 2.4, c.bay.z), c.id);
@@ -224,7 +242,7 @@ export function Player() {
       if (d < p.r) consider(p.id, d - 0.5, new THREE.Vector3(p.x, p.markerY, p.z));
     }
     const found = best as Perto | null;
-    state.setNearby(found?.id ?? null, found?.jobId ?? null);
+    state.setNearby(found?.id ?? null, found?.jobId ?? null, found?.alvo ?? null);
     markerTarget.visible = !!found && !state.panel;
     if (found) markerTarget.pos.copy(found.pos);
   });

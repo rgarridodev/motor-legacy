@@ -3,7 +3,9 @@ import {
   MAX_LEVEL, PARTS, PARTS_BY_ID, PAINT_COLORS, RESTAURACAO, SKILLS, SKILL_IDS, UPGRADES_BY_ID, xpToNext,
 } from './data';
 import type { SkillId } from './data';
-import { MORADORES, MORADORES_BY_ID, coracoes, temBeneficio } from './moradores';
+import { AMIZADE_CONVERSA, CLIENTES, MORADORES, MORADORES_BY_ID, coracoes, temBeneficio } from './moradores';
+import { CONSUMOS, LUGARES_BY_ID } from './lugares';
+import type { LugarId } from './lugares';
 import { MEMORIA_DA_RESTAURACAO } from './historia';
 import { CORRIDAS_BY_ID } from './corridas';
 import { useLayout } from './layout';
@@ -40,8 +42,9 @@ const SAVE_KEY_V2 = 'motor-legacy-save-v2';
 const SAVE_VERSION = 3;
 
 export type PanelId =
-  | 'intro' | 'job' | 'entrega' | 'shop' | 'project' | 'skills' | 'summary' | 'diario' | 'cidade' | 'racha' | 'cama' | 'manha' | 'mapa' | 'limpeza';
-export type NearbyId = 'clientCar' | 'projectCar' | 'computer' | 'shelf' | 'ponto' | 'cama' | 'interruptor' | 'limpeza';
+  | 'intro' | 'job' | 'entrega' | 'shop' | 'project' | 'skills' | 'summary' | 'diario' | 'cidade' | 'racha' | 'cama' | 'manha' | 'mapa' | 'limpeza'
+  | 'conversa' | 'lugar';
+export type NearbyId = 'clientCar' | 'projectCar' | 'computer' | 'shelf' | 'ponto' | 'cama' | 'interruptor' | 'limpeza' | 'morador' | 'lugar';
 /** Como as paredes aparecem, como no The Sims. */
 export type ModoParedes = 'altas' | 'baixas' | 'cortadas';
 /** Cochilo de 1h ou 2h, ou dormir até as 06:00. */
@@ -101,6 +104,10 @@ interface SaveData {
   portaoGaragem: boolean;
   /** Partes da casa já limpas (ver game/casa.ts). */
   casaLimpa: string[];
+  /** Moradores com quem você já conversou hoje (a primeira conversa do dia dá amizade). */
+  conversas: string[];
+  /** Lanches e descansos já usados hoje (cada um vale uma vez por dia). */
+  consumosHoje: string[];
   jobCounter: number;
   lastMorador: string | null;
   nextClientAt: number;
@@ -124,6 +131,12 @@ interface GameState extends SaveData {
   nearby: NearbyId | null;
   /** Carro de cliente mais perto (quando nearby = 'clientCar'). */
   nearbyJob: number | null;
+  /** Morador ou lugar mais perto (quando nearby = 'morador' ou 'lugar'). */
+  nearbyAlvo: string | null;
+  /** Conversa aberta: com quem, o que ele disse e se rendeu amizade. */
+  conversa: { id: string; fala: string; ganhou: boolean } | null;
+  /** Lugar aberto no painel. */
+  lugarAberto: LugarId | null;
   /** Serviço aberto no painel. */
   jobAberto: number | null;
   /** Tela escurecendo para trocar de bloco. */
@@ -133,7 +146,9 @@ interface GameState extends SaveData {
   toasts: Toast[];
   memoriaFila: string[];
   tick: (dt: number) => void;
-  setNearby: (n: NearbyId | null, jobId?: number | null) => void;
+  setNearby: (n: NearbyId | null, jobId?: number | null, alvo?: string | null) => void;
+  conversar: (moradorId: string) => void;
+  consumir: (consumoId: string) => void;
   /** Atravessa a borda do bloco na direção dada, a partir da posição (x, z). Falso se o caminho está fechado. */
   irPara: (dir: Direcao, x: number, z: number) => boolean;
   setParedes: (m: ModoParedes) => void;
@@ -157,6 +172,8 @@ interface GameState extends SaveData {
   fecharMemoria: () => void;
   resetGame: () => void;
   toast: (text: string, kind?: Toast['kind']) => void;
+  /** Libera memórias e o mapa que a amizade já alcançou (roda também ao abrir o jogo). */
+  conferirBeneficios: () => void;
 }
 
 const defaults = (): SaveData => ({
@@ -179,6 +196,8 @@ const defaults = (): SaveData => ({
   paredes: 'cortadas',
   portaoGaragem: false,
   casaLimpa: [],
+  conversas: [],
+  consumosHoje: [],
   jobCounter: 0,
   lastMorador: null,
   nextClientAt: DAY_START + 10,
@@ -233,7 +252,7 @@ function persist(s: SaveData) {
   const keys: (keyof SaveData)[] = [
     'versao', 'day', 'minutes', 'money', 'reputation', 'honra', 'skills', 'inventory', 'jobs', 'elevadores', 'area', 'jobCounter', 'lastMorador',
     'nextClientAt', 'project', 'amizade', 'memorias', 'retornos', 'vitorias', 'corridaFeitaHoje', 'dayStats', 'avisos', 'introSeen', 'visitados', 'temMapa', 'paredes', 'portaoGaragem', 'casaLimpa',
-    'energia', 'ontem',
+    'energia', 'ontem', 'conversas', 'consumosHoje',
   ];
   const data = Object.fromEntries(keys.map((k) => [k, s[k]]));
   try {
@@ -378,6 +397,31 @@ export const useGame = create<GameState>((set, get) => {
       const owned = get().project.owned;
       if (!owned.includes('acerto_toninho')) set({ project: { ...get().project, owned: [...owned, 'acerto_toninho'] } });
     }
+    // alguma memória estava esperando por esta?
+    conferirBeneficios();
+  };
+
+  /**
+   * Libera o que a amizade já alcançou e ainda não foi dado: memórias (as que têm requisito esperam por ele)
+   * e o mapa do bairro. Vale também para saves antigos, em que o coração foi alcançado antes da regra existir.
+   */
+  const conferirBeneficios = () => {
+    const s = get();
+    for (const m of MORADORES) {
+      const c = coracoes(s.amizade[m.id] ?? 0);
+      for (const b of m.beneficios) {
+        if (c < b.coracoes) continue;
+        if (b.id === 'mapa' && !get().temMapa) {
+          set({ temMapa: true });
+          toast(`${m.nome} desenhou um mapa do bairro para você. Aperte M para ver.`, 'level');
+        }
+        if (!b.id.startsWith('memoria:')) continue;
+        const mem = b.id.slice(8);
+        if (get().memorias.includes(mem)) continue;
+        if (b.requer && !get().memorias.includes(b.requer)) continue;
+        desbloquearMemoria(mem);
+      }
+    }
   };
 
   const mudarAmizade = (moradorId: string, delta: number) => {
@@ -391,11 +435,9 @@ export const useGame = create<GameState>((set, get) => {
     if (cD > cA) {
       toast(`Amizade com ${m.nome}: ${cD} ${cD === 1 ? 'coração' : 'corações'}`, 'good');
       for (const b of m.beneficios) {
-        if (b.coracoes > cA && b.coracoes <= cD) {
-          if (b.id.startsWith('memoria:')) desbloquearMemoria(b.id.slice(8));
-          else toast(`${m.nome}: ${b.texto}`, 'level');
-        }
+        if (b.coracoes > cA && b.coracoes <= cD && !b.id.startsWith('memoria:') && b.id !== 'mapa') toast(`${m.nome}: ${b.texto}`, 'level');
       }
+      conferirBeneficios();
     }
   };
 
@@ -438,6 +480,8 @@ export const useGame = create<GameState>((set, get) => {
       ontem: { ...s.dayStats, dia: s.day },
       dayStats: { ganho: 0, gasto: 0, servicos: 0, xp: 0 },
       corridaFeitaHoje: false,
+      conversas: [],
+      consumosHoje: [],
       avisos,
       panel: 'manha',
       jobAberto: null,
@@ -498,8 +542,8 @@ export const useGame = create<GameState>((set, get) => {
       : `${cap(frases[0])}, ${frases[1]}. E ainda ${frases[2]}.`;
     // quem já está com o carro na oficina não chega de novo
     const ocupados = new Set(s.jobs.map((j) => j.moradorId));
-    const livres = MORADORES.filter((x) => x.id !== s.lastMorador && !ocupados.has(x.id));
-    const m = pick(livres.length ? livres : MORADORES.filter((x) => x.id !== s.lastMorador));
+    const livres = CLIENTES.filter((x) => x.id !== s.lastMorador && !ocupados.has(x.id));
+    const m = pick(livres.length ? livres : CLIENTES.filter((x) => x.id !== s.lastMorador));
     const fala = pick(coracoes(s.amizade[m.id] ?? 0) >= 3 ? m.amigo : m.chegada);
     return {
       id: s.jobCounter + 1, elevador, moradorId: m.id, carId: m.carId, garantia: false, queixa, fala,
@@ -514,12 +558,16 @@ export const useGame = create<GameState>((set, get) => {
     panel: null,
     nearby: null,
     nearbyJob: null,
+    nearbyAlvo: null,
+    conversa: null,
+    lugarAberto: null,
     jobAberto: null,
     transicao: false,
     chegada: null,
     toasts: [],
     memoriaFila: [],
     toast,
+    conferirBeneficios,
 
     tick: (dt) => {
       const s = get();
@@ -547,9 +595,38 @@ export const useGame = create<GameState>((set, get) => {
       set({ minutes });
     },
 
-    setNearby: (n, jobId = null) => {
+    setNearby: (n, jobId = null, alvo = null) => {
       const s = get();
-      if (s.nearby !== n || s.nearbyJob !== jobId) set({ nearby: n, nearbyJob: jobId });
+      if (s.nearby !== n || s.nearbyJob !== jobId || s.nearbyAlvo !== alvo) set({ nearby: n, nearbyJob: jobId, nearbyAlvo: alvo });
+    },
+
+    conversar: (moradorId) => {
+      const s = get();
+      const m = MORADORES_BY_ID[moradorId];
+      if (!m) return;
+      const primeira = !s.conversas.includes(moradorId);
+      const fala = m.conversa[(s.day + s.conversas.length + moradorId.length) % m.conversa.length];
+      set({ panel: 'conversa', conversa: { id: moradorId, fala, ganhou: primeira }, conversas: primeira ? [...s.conversas, moradorId] : s.conversas });
+      spend(5);
+      if (primeira) mudarAmizade(moradorId, AMIZADE_CONVERSA);
+      save();
+    },
+
+    consumir: (consumoId) => {
+      const s = get();
+      const c = CONSUMOS.find((x) => x.id === consumoId);
+      if (!c || s.consumosHoje.includes(c.id)) return;
+      if (s.money < c.preco) { toast('Dinheiro insuficiente.', 'bad'); return; }
+      spend(c.minutos);
+      const energia = Math.min(ENERGIA_MAX, get().energia + c.energia);
+      set((st) => ({
+        money: st.money - c.preco,
+        energia,
+        consumosHoje: [...st.consumosHoje, c.id],
+        dayStats: { ...st.dayStats, gasto: st.dayStats.gasto + c.preco },
+      }));
+      toast(`${c.nome}: energia ${Math.round(energia)}.`, 'good');
+      save();
     },
 
     irPara: (dir, x, z) => {
@@ -579,7 +656,7 @@ export const useGame = create<GameState>((set, get) => {
       if (s.panel === 'intro') set({ introSeen: true });
       if (s.panel === 'entrega') { set({ panel: 'job' }); return; }
       if (s.panel === 'racha') { set({ panel: 'summary' }); return; }
-      set({ panel: null, jobAberto: null });
+      set({ panel: null, jobAberto: null, conversa: null, lugarAberto: null });
       save();
     },
 
@@ -598,6 +675,10 @@ export const useGame = create<GameState>((set, get) => {
         case 'cama': set({ panel: 'cama' }); break;
         case 'interruptor': get().alternarPortaoGaragem(); break;
         case 'limpeza': if (proximaParte(s.casaLimpa)) set({ panel: 'limpeza' }); break;
+        case 'morador': if (s.nearbyAlvo) get().conversar(s.nearbyAlvo); break;
+        case 'lugar':
+          if (s.nearbyAlvo && LUGARES_BY_ID[s.nearbyAlvo as LugarId]) set({ panel: 'lugar', lugarAberto: s.nearbyAlvo as LugarId });
+          break;
       }
     },
 
@@ -848,13 +929,15 @@ export const useGame = create<GameState>((set, get) => {
 
     resetGame: () => {
       try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY_V2); } catch { /* ignora */ }
-      set({ ...defaults(), mode: 'oficina', corridaId: null, memoriaFila: [], panel: 'intro', toasts: [], jobAberto: null, nearbyJob: null });
+      set({ ...defaults(), mode: 'oficina', corridaId: null, memoriaFila: [], panel: 'intro', toasts: [], jobAberto: null, nearbyJob: null, nearbyAlvo: null, conversa: null, lugarAberto: null });
     },
   };
 });
 
 // Abre a introdução na primeira vez e salva periodicamente.
 if (!useGame.getState().introSeen) useGame.setState({ panel: 'intro' });
+// saves antigos: o que a amizade já alcançou e ganhou regra nova (memórias da 2b, mapa do Tião) é liberado
+else setTimeout(() => useGame.getState().conferirBeneficios(), 1500);
 setInterval(() => { if (useGame.getState().mode === 'oficina') persist(useGame.getState()); }, 10000);
 
 // Atalho de depuração no console do navegador (só em desenvolvimento): window.game.getState()

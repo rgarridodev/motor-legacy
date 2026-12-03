@@ -2,6 +2,8 @@ import { useGame, fmtClock, fmtMoney, tituloHonra, oficinaAberta, APAGAO, ENERGI
 import { SKILLS, SKILL_IDS, MAX_LEVEL, xpToNext, CARS_BY_ID } from '../game/data';
 import { MORADORES_BY_ID } from '../game/moradores';
 import { INTERACT_LABELS } from '../game/layout';
+import { LUGARES_BY_ID } from '../game/lugares';
+import type { LugarId } from '../game/lugares';
 import type { ModoParedes } from '../game/store';
 import { PARTES_DA_CASA, casaToda, proximaParte } from '../game/casa';
 
@@ -10,6 +12,14 @@ function promptFor(nearby: string | null, carName: string | null) {
   if (nearby === 'projectCar') return 'Mexer no Opalus';
   if (nearby === 'cama') return 'Cama: dormir ou cochilar';
   if (nearby === 'interruptor') return useGame.getState().portaoGaragem ? 'Fechar o portão da garagem' : 'Abrir o portão da garagem';
+  if (nearby === 'morador') {
+    const id = useGame.getState().nearbyAlvo;
+    return id ? `Conversar com ${MORADORES_BY_ID[id]?.nome ?? ''}` : null;
+  }
+  if (nearby === 'lugar') {
+    const id = useGame.getState().nearbyAlvo;
+    return id ? `Entrar: ${LUGARES_BY_ID[id as LugarId]?.nome ?? ''}` : null;
+  }
   if (nearby === 'limpeza') {
     const parte = proximaParte(useGame.getState().casaLimpa);
     return parte ? `Limpar: ${parte.nome.toLowerCase()}` : null;
@@ -29,6 +39,8 @@ export function Hud() {
   const panel = useGame((s) => s.panel);
   const jobs = useGame((s) => s.jobs);
   const nearbyJob = useGame((s) => s.nearbyJob);
+  // de um morador para outro o tipo não muda, mas o nome sim
+  useGame((s) => s.nearbyAlvo);
   const novas = useGame((s) => s.memorias.length);
   const openPanel = useGame((s) => s.openPanel);
   const perto = jobs.find((j) => j.id === nearbyJob);
