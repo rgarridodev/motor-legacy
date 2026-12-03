@@ -20,7 +20,7 @@
 import { useEffect, useMemo } from 'react';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { INTERACT_LABELS, layoutDoBloco, useLayout } from '../game/layout';
+import { INTERACT_LABELS, entornoDoLayout, layoutDoBloco, livresDaOficina, useLayout } from '../game/layout';
 import { BLOCO } from '../game/blocos';
 import { Construcao } from './Construcao';
 import { collidersDoEntorno, entornoOficina, murosDeBorda } from '../game/entorno';
@@ -218,7 +218,7 @@ export function extrairLayout(root: THREE.Object3D, id = 'oficina', deslocamento
     entrada: pos('entrada', d.entrada),
     cama: ehOficina && achados.cama ? bay('cama', { x: 0, z: 0, rot: 0 }) : null,
     colliders: ehOficina && pegada
-      ? [...colliders, ...collidersDoEntorno(id, entornoOficina(pegada))]
+      ? [...colliders, ...collidersDoEntorno(id, entornoOficina(pegada, livresDaOficina(listaPortoes, porta)))]
       : [...colliders, ...murosDeBorda(id).map((m) => m.box)],
     interact,
     pegada,
@@ -257,7 +257,7 @@ export function BlocoGlb({ id, url }: { id: string; url: string }) {
     <>
       <primitive ref={(o: THREE.Object3D | null) => { blocoNaTela.atual = o; }} object={root} />
       {id === 'oficina' && <Construcao root={root} />}
-      {id === 'oficina' && layout.pegada && <Entorno id={id} entorno={entornoOficina(layout.pegada)} />}
+      {id === 'oficina' && layout.pegada && <Entorno id={id} entorno={entornoDoLayout(layout)} />}
     </>
   );
 }

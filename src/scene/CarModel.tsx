@@ -26,6 +26,7 @@ const DIMS: Record<BodyType, Omit<Dims, 'len'>> = {
   sedan: { wid: 1.78, clearance: 0.3, bodyH: 0.6, cabinLen: 2.3, cabinH: 0.55, cabinZ: -0.15, cabinWid: 1.56, wheelR: 0.32, wheelBase: 0.78 },
   pickup: { wid: 1.86, clearance: 0.48, bodyH: 0.75, cabinLen: 2.1, cabinH: 0.7, cabinZ: 0.55, cabinWid: 1.66, wheelR: 0.4, wheelBase: 0.9 },
   classic: { wid: 1.8, clearance: 0.24, bodyH: 0.56, cabinLen: 2.0, cabinH: 0.5, cabinZ: -0.35, cabinWid: 1.56, wheelR: 0.32, wheelBase: 0.85 },
+  van: { wid: 1.74, clearance: 0.32, bodyH: 1.0, cabinLen: 3.5, cabinH: 0.6, cabinZ: -0.2, cabinWid: 1.64, wheelR: 0.33, wheelBase: 0.72 },
   beetle: { wid: 1.58, clearance: 0.3, bodyH: 0.55, cabinLen: 1.9, cabinH: 0.62, cabinZ: -0.1, cabinWid: 1.3, wheelR: 0.32, wheelBase: 0.72 },
 };
 
@@ -209,6 +210,29 @@ function PlaceholderCar({ car, look }: { car: CarDef; look: CarLook }) {
             </mesh>
           </group>
         ))}
+
+        {/* giroflex da viatura e faixa azul nas portas */}
+        {car.id === 'viatura' && (
+          <>
+            <group position={[0, topY + d.cabinH + 0.13, d.cabinZ]}>
+              <mesh position={[-0.28, 0, 0]}><boxGeometry args={[0.5, 0.12, 0.24]} /><meshStandardMaterial color="#c0392b" emissive="#ff2a2a" emissiveIntensity={0.9} /></mesh>
+              <mesh position={[0.28, 0, 0]}><boxGeometry args={[0.5, 0.12, 0.24]} /><meshStandardMaterial color="#1f4fa8" emissive="#2a6bff" emissiveIntensity={0.9} /></mesh>
+            </group>
+            {[-1, 1].map((s) => (
+              <mesh key={s} position={[s * (d.wid / 2 + 0.005), bodyY, 0]} rotation={[0, s * Math.PI / 2, 0]}>
+                <planeGeometry args={[d.len * 0.7, 0.16]} />
+                <meshStandardMaterial color="#1f3d7a" />
+              </mesh>
+            ))}
+          </>
+        )}
+        {/* Kombo: metade de cima branca */}
+        {car.tipo === 'van' && (
+          <mesh position={[0, topY + d.cabinH + 0.035, d.cabinZ]}>
+            <boxGeometry args={[d.cabinWid + 0.06, 0.08, d.cabinLen * 0.9]} />
+            <meshStandardMaterial color="#f3f1ea" roughness={0.5} />
+          </mesh>
+        )}
 
         {/* aerofólio */}
         {look.aerofolio && (

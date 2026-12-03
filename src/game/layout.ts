@@ -8,7 +8,7 @@ import { create } from 'zustand';
 import type { NearbyId } from './store';
 import { BLOCO } from './blocos';
 import { ENTORNOS, PEGADA_PADRAO, collidersDoEntorno, entornoOficina } from './entorno';
-import type { Entorno } from './entorno';
+import type { Entorno, Trecho } from './entorno';
 
 export interface Box { minX: number; maxX: number; minZ: number; maxZ: number }
 export interface Bay { x: number; z: number; rot: number }
@@ -119,9 +119,15 @@ export interface Layout {
   deslocamento: { x: number; z: number } | null;
 }
 
+/** Trechos da calçada da oficina sem carro parado: os portões e a porta por onde o cliente entra. */
+export function livresDaOficina(portoes: Layout['portoes'], porta: { x: number }): Trecho[] | undefined {
+  if (!portoes.length) return undefined;
+  return [...portoes.map((p): Trecho => [p.box.minX - 1.5, p.box.maxX + 1.5]), [porta.x - 3, porta.x + 3]];
+}
+
 /** O entorno a desenhar para um layout: na oficina, ele se encaixa em volta da construção. */
 export function entornoDoLayout(l: Layout): Entorno | undefined {
-  return l.area === 'oficina' && l.pegada ? entornoOficina(l.pegada) : ENTORNOS[l.area];
+  return l.area === 'oficina' && l.pegada ? entornoOficina(l.pegada, livresDaOficina(l.portoes, l.porta)) : ENTORNOS[l.area];
 }
 
 export const DEFAULT_LAYOUT: Layout = {

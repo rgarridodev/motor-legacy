@@ -44,33 +44,35 @@ const TRANSVERSAL: Abertura = { de: -2, ate: 8 };
 const PASSAGEM_PRACA: Abertura = { de: -4, ate: 4 };
 /** Alça que desce do mercado para o viaduto. */
 const ALCA_VIADUTO: Abertura = { de: -2, ate: 8 };
-/** Vielas das outras ligações norte-sul (blocos ainda por fazer). */
+/** Ligações norte-sul da coluna oeste: a avenida que corta a Industrial e a viela do ferro-velho. */
 const VIELA_OESTE: Abertura = { de: -3, ate: 3 };
 
 const nada: Abertura[] = [];
 
+// As ruas das fileiras continuam para fora da grade nas bordas oeste e leste: o trânsito vem e vai por ali,
+// mas o mecânico ainda não passa (aviso com o nome do que fica do lado de fora).
 export const BLOCOS: BlocoDef[] = [
   // fileira norte
-  { id: 'ferro-velho', nome: 'Ferro-velho do Nonato', gx: -1, gz: -1, pronto: false, arquivo: 'bloco-ferro-velho.glb',
-    aberturas: { norte: nada, sul: [VIELA_OESTE], leste: [RUA], oeste: nada } },
+  { id: 'ferro-velho', nome: 'Ferro-velho do Nonato', gx: -1, gz: -1, pronto: true, arquivo: 'bloco-ferro-velho.glb',
+    aberturas: { norte: nada, sul: [VIELA_OESTE], leste: [RUA], oeste: [RUA] } },
   { id: 'edificios', nome: 'Edifícios Aurora e Primavera', gx: 0, gz: -1, pronto: true, arquivo: 'bloco-edificios.glb',
     aberturas: { norte: nada, sul: [PORTAO_FUNDOS], leste: [RUA], oeste: [RUA] } },
-  { id: 'praca', nome: 'Praça e Igreja', gx: 1, gz: -1, pronto: false, arquivo: 'bloco-praca.glb',
-    aberturas: { norte: nada, sul: [PASSAGEM_PRACA], leste: nada, oeste: [RUA] } },
+  { id: 'praca', nome: 'Praça e Igreja', gx: 1, gz: -1, pronto: true, arquivo: 'bloco-praca.glb',
+    aberturas: { norte: nada, sul: [PASSAGEM_PRACA], leste: [RUA], oeste: [RUA] } },
   // fileira do meio
-  { id: 'industrial', nome: 'Av. Industrial (galpões)', gx: -1, gz: 0, pronto: false, arquivo: 'bloco-industrial.glb',
-    aberturas: { norte: [VIELA_OESTE], sul: [VIELA_OESTE], leste: [RUA], oeste: nada } },
+  { id: 'industrial', nome: 'Av. Industrial (galpões)', gx: -1, gz: 0, pronto: true, arquivo: 'bloco-industrial.glb',
+    aberturas: { norte: [VIELA_OESTE], sul: [VIELA_OESTE], leste: [RUA], oeste: [RUA] } },
   { id: 'oficina', nome: 'Oficina', gx: 0, gz: 0, pronto: true, arquivo: 'oficina.glb',
     aberturas: { norte: [PORTAO_FUNDOS], sul: [TRANSVERSAL], leste: [RUA], oeste: [RUA] } },
   { id: 'mercado', nome: 'Mercado do Zé e Casa & Conforto', gx: 1, gz: 0, pronto: true, arquivo: 'bloco-mercado.glb',
-    aberturas: { norte: [PASSAGEM_PRACA], sul: [ALCA_VIADUTO], leste: nada, oeste: [RUA] } },
+    aberturas: { norte: [PASSAGEM_PRACA], sul: [ALCA_VIADUTO], leste: [RUA], oeste: [RUA] } },
   // fileira sul
-  { id: 'delegacia', nome: 'Delegacia (5º DP)', gx: -1, gz: 1, pronto: false, arquivo: 'bloco-delegacia.glb',
-    aberturas: { norte: [VIELA_OESTE], sul: nada, leste: [RUA], oeste: nada } },
+  { id: 'delegacia', nome: 'Delegacia (5º DP)', gx: -1, gz: 1, pronto: true, arquivo: 'bloco-delegacia.glb',
+    aberturas: { norte: [VIELA_OESTE], sul: nada, leste: [RUA], oeste: [RUA] } },
   { id: 'borracharia', nome: 'Borracharia do Tião', gx: 0, gz: 1, pronto: true, arquivo: 'bloco-borracharia.glb',
     aberturas: { norte: [TRANSVERSAL], sul: nada, leste: [RUA], oeste: [RUA] } },
-  { id: 'viaduto', nome: 'Viaduto / Contorno', gx: 1, gz: 1, pronto: false, arquivo: 'bloco-viaduto.glb',
-    aberturas: { norte: [ALCA_VIADUTO], sul: nada, leste: nada, oeste: [RUA] } },
+  { id: 'viaduto', nome: 'Viaduto / Contorno', gx: 1, gz: 1, pronto: true, arquivo: 'bloco-viaduto.glb',
+    aberturas: { norte: [ALCA_VIADUTO], sul: nada, leste: [RUA], oeste: [RUA] } },
 ];
 
 export const BLOCOS_BY_ID: Record<string, BlocoDef> = Object.fromEntries(BLOCOS.map((b) => [b.id, b]));

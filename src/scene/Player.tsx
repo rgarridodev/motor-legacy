@@ -10,6 +10,7 @@ import type { Box } from '../game/layout';
 import { CARS_BY_ID, PROJECT_CAR } from '../game/data';
 import { carDims } from './CarModel';
 import { PARTES_DA_CASA, deslocar, proximaParte } from '../game/casa';
+import { transitoAgora } from '../game/transito';
 
 const SPEED = 4.2;
 const RUN = 1.6;
@@ -102,6 +103,8 @@ export function Player() {
       const aberto = p.id === 'oficina' ? oficinaAberta(state.minutes) : state.portaoGaragem;
       if (!aberto && !ocupando(p.box)) boxes.push(p.box);
     }
+    // carros andando na rua (se um parou em cima do mecânico, ele consegue sair)
+    for (const c of transitoAgora.caixas) if (!ocupando(c)) boxes.push(c);
     if (layout.deslocamento) {
       for (const parte of PARTES_DA_CASA) {
         if (state.casaLimpa.includes(parte.id)) continue;
@@ -321,4 +324,4 @@ export function InteractMarker() {
 }
 
 // Depuração no console (só em desenvolvimento): window.player.pos
-if (import.meta.env?.DEV) (window as unknown as { player: object }).player = { pos: playerPos, keys };
+if (import.meta.env?.DEV) (window as unknown as { player: object }).player = { pos: playerPos, keys, camera: cameraOrbita };

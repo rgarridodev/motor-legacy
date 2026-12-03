@@ -5,6 +5,7 @@ import { entornoDoLayout, useLayout } from '../game/layout';
 import { BLOCO, BLOCOS_BY_ID, DIRECOES, vizinho } from '../game/blocos';
 import { COR_CHAO } from '../game/entorno';
 import { playerPos } from '../scene/Player';
+import { transitoAgora } from '../game/transito';
 
 const TAM = 176;
 
@@ -40,6 +41,14 @@ export function Minimapa() {
       if (layout.pegada) { g.fillStyle = '#6d6e6c'; ret(layout.pegada); }
       g.fillStyle = 'rgba(20, 22, 26, 0.85)';
       for (const b of layout.colliders) ret(b);
+      // viaduto e coberturas: por baixo se passa
+      if (e) {
+        g.fillStyle = 'rgba(20, 22, 26, 0.35)';
+        for (const p of e.predios) if (p.elevacao) ret(p.box);
+      }
+      // carros andando
+      g.fillStyle = '#e8e2cf';
+      for (const b of transitoAgora.caixas) ret(b);
 
       // saídas para blocos abertos (verde) e fechados (vermelho)
       for (const dir of DIRECOES) {

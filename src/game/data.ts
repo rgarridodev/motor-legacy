@@ -85,7 +85,7 @@ export const PARTS_BY_ID: Record<string, Part> = Object.fromEntries(PARTS.map((p
 
 // ---------------------------------------------------------------- Carros
 
-export type BodyType = 'hatch' | 'sedan' | 'pickup' | 'classic' | 'beetle';
+export type BodyType = 'hatch' | 'sedan' | 'pickup' | 'classic' | 'beetle' | 'van';
 
 export interface CarDef {
   id: string;
@@ -118,12 +118,26 @@ export const CLIENT_CARS: CarDef[] = [
   { id: 'orix', nome: 'Orix LTZ', ano: 2021, inspiradoEm: 'Chevrolet Onix', tipo: 'hatch', cor: '#8a1f2b', comprimento: 3.95 },
 ];
 
+/** Carros do bairro: estacionados no meio-fio e no trânsito (e, na 2b parte 2, dos moradores novos). */
+export const BAIRRO_CARS: CarDef[] = [
+  { id: 'kombo', nome: 'Kombo Standard', ano: 1985, inspiradoEm: 'VW Kombi', tipo: 'van', cor: '#d9dfe2', comprimento: 4.5 },
+  { id: 'chevete', nome: 'Chevete SL', ano: 1982, inspiradoEm: 'Chevrolet Chevette', tipo: 'classic', cor: '#c9a227', comprimento: 4.2 },
+  { id: 'paliox', nome: 'Paliox ELX', ano: 2004, inspiradoEm: 'Fiat Palio', tipo: 'hatch', cor: '#5d7f3a', comprimento: 3.85 },
+  { id: 'sandor', nome: 'Sandor Expression', ano: 2016, inspiradoEm: 'Renault Sandero', tipo: 'hatch', cor: '#7b8790', comprimento: 4.06 },
+  { id: 'strado', nome: 'Strado Working', ano: 2012, inspiradoEm: 'Fiat Strada', tipo: 'pickup', cor: '#e2e2de', comprimento: 4.4 },
+  { id: 'corsinha', nome: 'Corsinha Wind', ano: 1999, inspiradoEm: 'Chevrolet Corsa', tipo: 'hatch', cor: '#2b4c8c', comprimento: 3.73 },
+  { id: 'viatura', nome: 'Viatura do 5º DP', ano: 2018, inspiradoEm: 'viatura de polícia', tipo: 'sedan', cor: '#f4f4f2', comprimento: 4.5 },
+];
+
+/** Carros que aparecem estacionados e no trânsito (a viatura fica de fora: ela só aparece na delegacia). */
+export const CARROS_DA_RUA = [...CLIENT_CARS, ...BAIRRO_CARS].filter((c) => c.id !== 'viatura').map((c) => c.id);
+
 export const PROJECT_CAR: CarDef = {
   id: 'opalus', nome: 'Opalus SS 4.1', ano: 1979, inspiradoEm: 'Chevrolet Opala SS', tipo: 'classic', cor: '#b3202a', comprimento: 4.8,
 };
 
 export const CARS_BY_ID: Record<string, CarDef> = Object.fromEntries(
-  [...CLIENT_CARS, PROJECT_CAR].map((c) => [c.id, c]),
+  [...CLIENT_CARS, ...BAIRRO_CARS, PROJECT_CAR].map((c) => [c.id, c]),
 );
 
 // ---------------------------------------------------------------- Carro-projeto

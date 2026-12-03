@@ -8,11 +8,11 @@ Para voltar ao bloco do código, é só tirar (ou renomear) o arquivo.
   bloco-mercado.glb         Mercado do Zé e Casa & Conforto (leste)
   bloco-edificios.glb       Edifícios Aurora e Primavera (norte)
   bloco-borracharia.glb     Borracharia do Tião (sul)
-  bloco-industrial.glb      Av. Industrial (oeste)            ainda em obras
-  bloco-ferro-velho.glb     Ferro-velho do Nonato (noroeste)  ainda em obras
-  bloco-praca.glb           Praça e Igreja (nordeste)         ainda em obras
-  bloco-delegacia.glb       Delegacia (sudoeste)              ainda em obras
-  bloco-viaduto.glb         Viaduto / Contorno (sudeste)      ainda em obras
+  bloco-industrial.glb      Av. Industrial (oeste)
+  bloco-ferro-velho.glb     Ferro-velho do Nonato (noroeste)
+  bloco-praca.glb           Praça e Igreja (nordeste)
+  bloco-delegacia.glb       Delegacia (sudoeste)
+  bloco-viaduto.glb         Viaduto / Contorno (sudeste)
 
 Ponto de partida: abra o jogo com ?exportar no fim do endereço
 (http://localhost:5179/?exportar), vá até o bloco e clique em "Baixar este bloco".
@@ -26,6 +26,14 @@ Bordas e passagens
   As aberturas de cada borda (rua, viela, portão...) ficam no código, em src/game/blocos.ts,
   para os dois lados baterem. Nas partes fechadas da borda o jogo põe uma colisão sozinho.
   Deixe livres, no seu modelo, os trechos das aberturas.
+  As ruas das fileiras continuam para fora da grade nas bordas oeste e leste: o trânsito vem e vai
+  por ali, mas o mecânico ainda não passa.
+
+Trânsito e carros parados
+  Todo bloco tem a rua da fileira (z de 8 a 25,3) com duas faixas: mão para o oeste em z 14,9 e para o
+  leste em z 18,7. Os carros passando vêm do código, mesmo num bloco com .glb próprio: deixe a rua livre.
+  Os carros parados no meio-fio também vêm do código (src/game/entorno.ts), só nos blocos feitos em código
+  e na oficina (lá eles ficam fora dos portões).
   Um tipo só de passagem: onde passa gente, passa carro, se couber. Um beco de 1,4 m
   ou frades a cada 1,4 m barram qualquer carro; uma passagem de 4 m deixa passar.
 

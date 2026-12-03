@@ -4,6 +4,7 @@
 import { BLOCO, BLOCOS_BY_ID, DIRECOES, vizinho } from './blocos';
 import type { Direcao } from './blocos';
 import type { Box } from './layout';
+import { CARROS_DA_RUA, CARS_BY_ID } from './data';
 
 export type TipoChao = 'asfalto' | 'calcada' | 'terra' | 'grama' | 'cimento' | 'escada';
 export interface Chao { box: Box; tipo: TipoChao; /** Faixa tracejada no meio, ao longo de x ou de z. */ faixa?: 'x' | 'z' }
@@ -15,10 +16,18 @@ export interface Predio {
   /** Lado da fachada com a placa. */
   frente?: Direcao;
   placaCor?: string;
+  /** Altura de onde a peça começa (viaduto, cobertura do posto): por baixo se passa, então não tem colisão. */
+  elevacao?: number;
 }
 export interface Muro { box: Box; altura: number; cor: string }
-export type TipoObjeto = 'arvore' | 'pneus' | 'carcaca' | 'frade' | 'poste' | 'barril' | 'banco' | 'lixeira';
+export type TipoObjeto =
+  | 'arvore' | 'pneus' | 'carcaca' | 'frade' | 'poste' | 'barril' | 'banco' | 'lixeira'
+  | 'pilha' | 'chafariz' | 'cone' | 'bomba' | 'container';
 export interface Objeto { tipo: TipoObjeto; x: number; z: number; rot?: number; cor?: string }
+/** Carro parado (meio-fio, pátio): o carro aponta para +z quando rot = 0. */
+export interface Estacionado { carId: string; x: number; z: number; rot: number }
+/** Faixa de trânsito ao longo de x: os carros andam no sentido dado, na altura y (o viaduto fica no alto). */
+export interface Faixa { z: number; sentido: 1 | -1; y?: number }
 
 export interface Entorno {
   /** Chão que cobre o bloco inteiro, por baixo do resto. */
@@ -27,6 +36,10 @@ export interface Entorno {
   predios: Predio[];
   muros: Muro[];
   objetos: Objeto[];
+  /** Carros parados no meio-fio e nos pátios (bloqueiam a passagem). */
+  estacionados: Estacionado[];
+  /** Faixas de trânsito além das duas da rua da fileira, que todo bloco tem. */
+  faixas?: Faixa[];
   /** Onde se aparece ao carregar o jogo neste bloco. */
   entrada: { x: number; z: number };
 }
@@ -49,6 +62,51 @@ const ruaDaFileira = (): Chao[] => [
   { box: b(BLOCO.minX, BLOCO.maxX, 11.3, 22.3), tipo: 'asfalto', faixa: 'x' },
   { box: b(BLOCO.minX, BLOCO.maxX, 22.3, 25.3), tipo: 'calcada' },
 ];
+/** As duas faixas da rua da fileira: mão para o oeste do lado norte, para o leste do lado sul. */
+export const FAIXAS_DA_RUA: Faixa[] = [
+  { z: 14.9, sentido: -1 },
+  { z: 18.7, sentido: 1 },
+];
+/** Centro dos carros parados junto ao meio-fio, dos dois lados da rua. */
+const MEIO_FIO_NORTE = 12.45;
+const MEIO_FIO_SUL = 21.15;
+
+/** Número pseudoaleatório que se repete (o mesmo bloco tem sempre os mesmos carros parados). */
+function sorteio(semente: number) {
+  let a = semente >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export type Trecho = [number, number];
+const cruza = (a: number, c: number, livres: Trecho[]) => livres.some(([de, ate]) => c > de && a < ate);
+
+/**
+ * Carros parados em paralelo ao meio-fio, dos dois lados da rua da fileira. Os trechos livres
+ * (portões, ruas que cruzam, entradas) ficam sem carro. Cada lado aponta no sentido da sua mão.
+ */
+export function estacionadosDaRua(semente: number, livresNorte: Trecho[], livresSul: Trecho[], ocupacao = 0.55): Estacionado[] {
+  const r = sorteio(semente);
+  const carros: Estacionado[] = [];
+  const lado = (z: number, rot: number, livres: Trecho[]) => {
+    for (let x = BLOCO.minX + 3.5; x <= BLOCO.maxX - 3.5; x += 6.2) {
+      const carId = CARROS_DA_RUA[Math.floor(r() * CARROS_DA_RUA.length)];
+      const meio = CARS_BY_ID[carId].comprimento / 2 + 0.4;
+      const cx = x + (r() - 0.5) * 0.8;
+      if (r() > ocupacao || cruza(cx - meio, cx + meio, livres)) continue;
+      carros.push({ carId, x: cx, z: z + (r() - 0.5) * 0.2, rot });
+    }
+  };
+  lado(MEIO_FIO_NORTE, -Math.PI / 2, livresNorte);
+  lado(MEIO_FIO_SUL, Math.PI / 2, livresSul);
+  return carros;
+}
+
 const postesDaRua = (xs: number[]): Objeto[] => [
   ...xs.map((x) => ({ tipo: 'poste' as const, x, z: 10.7 })),
   ...xs.map((x) => ({ tipo: 'poste' as const, x: x + 9, z: 22.9 })),
@@ -61,7 +119,10 @@ const postesDaRua = (xs: number[]): Objeto[] => [
 /** Pegada da oficina feita em código (paredes incluídas). */
 export const PEGADA_PADRAO: Box = { minX: -12.2, maxX: 12.2, minZ: -8.15, maxZ: 7.95 };
 
-export function entornoOficina(p: Box): Entorno {
+/** Trechos da calçada da oficina padrão sem carro parado: a porta por onde o cliente entra. */
+export const LIVRES_OFICINA_PADRAO: Trecho[] = [[-11, 1]];
+
+export function entornoOficina(p: Box, livres: Trecho[] = LIVRES_OFICINA_PADRAO): Entorno {
   // beco de 1,4 m entre o vizinho e a construção: gente passa, carro nenhum cabe
   const becoX = p.minX - 1.4;
   // corredor de 4 m do outro lado, até o terreno dos fundos: carro passa
@@ -110,6 +171,8 @@ export function entornoOficina(p: Box): Entorno {
       { tipo: 'arvore', x: 8, z: -25 },
       { tipo: 'arvore', x: -12, z: -22 },
     ] as Objeto[]).filter((o) => o.z > p.maxZ + 0.5 || o.z < p.minZ - 0.5 || o.x < p.minX - 0.5 || o.x > p.maxX + 0.5),
+    // alguns na frente da oficina (fora dos portões) e do outro lado da rua, menos na boca da transversal
+    estacionados: estacionadosDaRua(11, livres, [[-3, 9]], 0.6),
     entrada: { x: 0, z: 4 },
   };
 }
@@ -148,6 +211,7 @@ const MERCADO: Entorno = {
     { tipo: 'barril', x: -9, z: -18.4 },
     { tipo: 'lixeira', x: -6, z: 9.2 },
   ],
+  estacionados: estacionadosDaRua(21, [[-5, 5]], [[-3, 9]]),
   entrada: { x: 0, z: 9.6 },
 };
 
@@ -184,6 +248,7 @@ const EDIFICIOS: Entorno = {
     { tipo: 'arvore', x: 30, z: 0 },
     { tipo: 'lixeira', x: 7, z: 5.5 },
   ],
+  estacionados: estacionadosDaRua(31, [[-7, 7]], [[-4, 4]]),
   entrada: { x: 0, z: 30 },
 };
 
@@ -233,7 +298,252 @@ const BORRACHARIA: Entorno = {
     { tipo: 'arvore', x: -8, z: -8 },
     { tipo: 'arvore', x: 12, z: 2 },
   ],
+  estacionados: estacionadosDaRua(41, [[-3, 9]], []),
   entrada: { x: 3, z: -24 },
+};
+
+// ------------------------------------------------------------ (-1,-1) Ferro-velho do Nonato
+// Pátio murado ao norte da rua, com um portão largo no meio (o caminhão de sucata entra por ali).
+// Ao sul, casas e a viela que desce para a Av. Industrial.
+const FERRO_VELHO: Entorno = {
+  base: 'terra',
+  chao: [
+    ...ruaDaFileira(),
+    // entrada do portão
+    { box: b(-8, 0, 1, 8), tipo: 'cimento' },
+    // viela para a Av. Industrial
+    { box: b(-3, 3, 25.3, BLOCO.maxZ), tipo: 'cimento' },
+  ],
+  predios: [
+    { box: b(-30, -17, -6, 4.6), altura: 3.4, cor: '#8c5a3c', nome: 'FERRO-VELHO DO NONATO', frente: 'sul', placaCor: '#2d2d2d' },
+    { box: b(12, 30, -26, -14), altura: 4.6, cor: '#7d6b55', nome: 'PEÇAS USADAS', frente: 'sul', placaCor: '#8a3b1c' },
+    // casas do outro lado da rua, com a viela no meio
+    { box: b(BLOCO.minX, -17, 26, 34.5), altura: 3.2, cor: '#c9b79a' },
+    { box: b(-16.6, -3.4, 26, 34.5), altura: 3.6, cor: '#a7b6bf' },
+    { box: b(3.4, 16, 26, 34.5), altura: 3, cor: '#d6b48c' },
+    { box: b(16.4, BLOCO.maxX, 26, 34.5), altura: 3.4, cor: '#9fb0a6' },
+  ],
+  muros: [
+    // muro do pátio, com o portão de 8 m
+    { box: b(BLOCO.minX, -8, 7.4, 7.8), altura: 2, cor: '#8b8378' },
+    { box: b(0, BLOCO.maxX, 7.4, 7.8), altura: 2, cor: '#8b8378' },
+  ],
+  objetos: [
+    ...postesDaRua([-24, 6, 22]),
+    { tipo: 'carcaca', x: -12, z: -4, rot: 0.3, cor: '#6a7f8f' },
+    { tipo: 'carcaca', x: -6, z: -12, rot: 1.2, cor: '#8a5a3a' },
+    { tipo: 'carcaca', x: 5, z: -6, rot: 0.2, cor: '#4f6a4a' },
+    { tipo: 'carcaca', x: 6, z: -18, rot: 1.6, cor: '#9a8a5a' },
+    { tipo: 'carcaca', x: -21, z: -15, rot: 0.9, cor: '#7a5236' },
+    { tipo: 'carcaca', x: 20, z: -6, rot: 0.1, cor: '#5a5f7a' },
+    { tipo: 'carcaca', x: 27, z: -8, rot: 1.5, cor: '#8a3b2a' },
+    { tipo: 'carcaca', x: -26, z: -23, rot: 0.4, cor: '#6f6a5a' },
+    { tipo: 'pilha', x: -13, z: -21, rot: 0 },
+    { tipo: 'pilha', x: 1, z: -24, rot: Math.PI / 2 },
+    { tipo: 'pilha', x: 16, z: 0, rot: 0.4 },
+    { tipo: 'pilha', x: -28, z: -14, rot: 0 },
+    { tipo: 'pneus', x: 6, z: 2 },
+    { tipo: 'pneus', x: 7.4, z: 2.5 },
+    { tipo: 'pneus', x: -4, z: -24 },
+    { tipo: 'pneus', x: 24, z: 2 },
+    { tipo: 'pneus', x: 28, z: -12 },
+    { tipo: 'barril', x: -10, z: 3, cor: '#8a3b1c' },
+    { tipo: 'barril', x: -9.2, z: 3.5 },
+    { tipo: 'barril', x: 10, z: -10, cor: '#4f6a4a' },
+    { tipo: 'arvore', x: -30, z: -26 },
+  ],
+  estacionados: [
+    ...estacionadosDaRua(51, [[-10, 2]], [[-4, 4]]),
+    { carId: 'strado', x: -4, z: -2, rot: 0 },
+  ],
+  entrada: { x: 10, z: 9.6 },
+};
+
+// ------------------------------------------------------------ (1,-1) Praça e Igreja
+// A igreja do Pastor Elias no fundo, a praça com chafariz na frente e a banca de jornal na esquina.
+const PRACA: Entorno = {
+  base: 'grama',
+  chao: [
+    ...ruaDaFileira(),
+    // caminhos da praça, em cruz, e o adro da igreja
+    { box: b(-1.5, 1.5, -12, 8), tipo: 'calcada' },
+    { box: b(-26, 26, -3, 0), tipo: 'calcada' },
+    { box: b(-12, 12, -14, -10), tipo: 'cimento' },
+    // passagem para o Mercado do Zé
+    { box: b(-4, 4, 25.3, BLOCO.maxZ), tipo: 'calcada' },
+  ],
+  predios: [
+    { box: b(-9, 9, -26, -14), altura: 8, cor: '#efe9dc', nome: 'IGREJA DA PAZ', frente: 'sul', placaCor: '#5a3d8c' },
+    // torre do sino, num canto da fachada
+    { box: b(6.5, 10.5, -17, -13), altura: 13, cor: '#e6dfcf' },
+    { box: b(21, 24.5, 2.4, 5.6), altura: 2.6, cor: '#2f6b4f', nome: 'BANCA', frente: 'sul', placaCor: '#f2c230' },
+    // casas dos dois lados da igreja
+    { box: b(BLOCO.minX, -14, -26, -14), altura: 3.4, cor: '#d2c4ae' },
+    { box: b(14, BLOCO.maxX, -26, -14), altura: 3.2, cor: '#b9c4a0' },
+    // casas do outro lado da rua, com a passagem no meio
+    { box: b(BLOCO.minX, -17, 26, 34.5), altura: 3.2, cor: '#c7a3b6' },
+    { box: b(-16.6, -4.4, 26, 34.5), altura: 3.6, cor: '#a7b6bf' },
+    { box: b(4.4, 17, 26, 34.5), altura: 3, cor: '#d6b48c' },
+    { box: b(17.4, BLOCO.maxX, 26, 34.5), altura: 3.4, cor: '#9fb0a6' },
+  ],
+  muros: [],
+  objetos: [
+    ...postesDaRua([-26, -12, 12]),
+    { tipo: 'chafariz', x: 0, z: -1.5 },
+    { tipo: 'arvore', x: -20, z: -8 },
+    { tipo: 'arvore', x: -12, z: 4 },
+    { tipo: 'arvore', x: -24, z: 4 },
+    { tipo: 'arvore', x: 12, z: -7 },
+    { tipo: 'arvore', x: 20, z: -8 },
+    { tipo: 'arvore', x: 10, z: 4 },
+    { tipo: 'arvore', x: -6, z: -7 },
+    { tipo: 'banco', x: -8, z: -3.6 },
+    { tipo: 'banco', x: 8, z: -3.6 },
+    { tipo: 'banco', x: -8, z: 0.6, rot: Math.PI },
+    { tipo: 'banco', x: 8, z: 0.6, rot: Math.PI },
+    { tipo: 'banco', x: -2.4, z: 4, rot: Math.PI / 2 },
+    { tipo: 'lixeira', x: 2.4, z: 5 },
+    { tipo: 'lixeira', x: -14, z: 0.6 },
+  ],
+  estacionados: estacionadosDaRua(61, [[-6, 6]], [[-5, 5]]),
+  entrada: { x: 0, z: 6 },
+};
+
+// ------------------------------------------------------------ (-1,0) Av. Industrial (galpões)
+// A avenida corta o bloco de norte a sul. Galpões dos dois lados e o pátio do Atacadão,
+// onde à noite tem racha (fase 5).
+const INDUSTRIAL: Entorno = {
+  base: 'cimento',
+  chao: [
+    ...ruaDaFileira(),
+    { box: b(-3, 3, BLOCO.minZ, 8), tipo: 'asfalto', faixa: 'z' },
+    { box: b(-3, 3, 25.3, BLOCO.maxZ), tipo: 'asfalto', faixa: 'z' },
+    // pátio do Atacadão
+    { box: b(5, BLOCO.maxX - 0.4, -12, 8), tipo: 'asfalto' },
+  ],
+  predios: [
+    { box: b(-30, -6, -25, 3), altura: 6.5, cor: '#8a8f96', nome: 'METALÚRGICA SANTA RITA', frente: 'leste', placaCor: '#1c4f7a' },
+    { box: b(6, 30, -26, -14), altura: 6, cor: '#c84b31', nome: 'ATACADÃO', frente: 'sul', placaCor: '#f2c230' },
+    { box: b(BLOCO.minX, -3.6, 26, 34.5), altura: 5, cor: '#9a8f80', nome: 'TRANSPORTADORA BH', frente: 'norte', placaCor: '#2d2d2d' },
+    { box: b(3.6, BLOCO.maxX, 26, 34.5), altura: 4.5, cor: '#7f8a7a' },
+  ],
+  muros: [],
+  objetos: [
+    ...postesDaRua([-26, 8, 22]),
+    { tipo: 'container', x: -18, z: 5.4, cor: '#2f6fb0' },
+    { tipo: 'container', x: -10, z: 5.4, cor: '#b0472f' },
+    ...[10, 14, 18, 22, 26].map((x) => ({ tipo: 'cone' as const, x, z: 4 })),
+    { tipo: 'pneus', x: 28, z: -10 },
+    { tipo: 'barril', x: -4.6, z: -20 },
+    { tipo: 'barril', x: -4.6, z: -19.1, cor: '#c0392b' },
+    { tipo: 'carcaca', x: 27, z: 1.5, rot: 0.2, cor: '#6a6a6a' },
+  ],
+  estacionados: [
+    ...estacionadosDaRua(71, [[-4, 4], [8, 14]], [[-4, 4]]),
+    { carId: 'strado', x: 10, z: -6, rot: 0 },
+    { carId: 'kombo', x: 14, z: -6, rot: 0 },
+    { carId: 'sandor', x: 22, z: -6, rot: 0 },
+  ],
+  entrada: { x: 8, z: 9.6 },
+};
+
+// ------------------------------------------------------------ (-1,1) Delegacia (5º DP)
+// A avenida desce da Industrial e acaba na rua da fileira. A delegacia fica de frente para ela,
+// com o pátio das viaturas.
+const DELEGACIA: Entorno = {
+  base: 'grama',
+  chao: [
+    ...ruaDaFileira(),
+    { box: b(-3, 3, BLOCO.minZ, 8), tipo: 'asfalto', faixa: 'z' },
+    // pátio das viaturas e calçada do outro lado
+    { box: b(-9, -3, -24, 8), tipo: 'cimento' },
+    { box: b(3, 5, BLOCO.minZ, 8), tipo: 'calcada' },
+  ],
+  predios: [
+    { box: b(-28, -9, -22, -4), altura: 4.4, cor: '#d9d4c4', nome: 'DELEGACIA · 5º DP', frente: 'leste', placaCor: '#1f3d7a' },
+    { box: b(-28, -12, 0, 6), altura: 2.8, cor: '#b8b2a4' },
+    { box: b(6, 18, -26, -14), altura: 3.2, cor: '#c7a3b6' },
+    { box: b(18.4, 30, -26, -14), altura: 3.6, cor: '#b9c4a0' },
+    { box: b(6, 30, -8, 4), altura: 3.4, cor: '#d2c4ae' },
+    // casas do outro lado da rua
+    { box: b(BLOCO.minX, -12, 26, 34.5), altura: 3.2, cor: '#c9b79a' },
+    { box: b(-11.6, 8, 26, 34.5), altura: 3.6, cor: '#9fb0a6' },
+    { box: b(8.4, BLOCO.maxX, 26, 34.5), altura: 3, cor: '#d6b48c' },
+  ],
+  muros: [],
+  objetos: [
+    ...postesDaRua([-24, 8, 20]),
+    { tipo: 'arvore', x: -30.5, z: -2 },
+    { tipo: 'arvore', x: 20, z: -11 },
+    { tipo: 'arvore', x: 10, z: -11 },
+    { tipo: 'cone', x: -4.4, z: -2 },
+    { tipo: 'cone', x: -4.4, z: 0 },
+  ],
+  estacionados: [
+    ...estacionadosDaRua(81, [[-4, 4]], []),
+    { carId: 'viatura', x: -6, z: -16, rot: 0 },
+    { carId: 'viatura', x: -6, z: -9, rot: Math.PI },
+  ],
+  entrada: { x: 6, z: 9.6 },
+};
+
+// ------------------------------------------------------------ (1,1) Viaduto / Contorno
+// A alça desce do Mercado e passa por baixo do viaduto do Contorno até a rua de baixo. Lá em cima corre o
+// trânsito da via expressa; embaixo, pilares e muros pichados. Do outro lado da rua, o posto.
+const VIADUTO_Z = { de: -20, ate: -11 };
+const VIADUTO_ALTURA = 6;
+const VIADUTO: Entorno = {
+  base: 'grama',
+  chao: [
+    ...ruaDaFileira(),
+    { box: b(-2, 0, BLOCO.minZ, 8), tipo: 'calcada' },
+    { box: b(0, 6, BLOCO.minZ, 8), tipo: 'asfalto', faixa: 'z' },
+    { box: b(6, 8, BLOCO.minZ, 8), tipo: 'calcada' },
+    // terra batida embaixo do viaduto
+    { box: b(BLOCO.minX, -2, VIADUTO_Z.de - 1, VIADUTO_Z.ate + 1), tipo: 'terra' },
+    { box: b(8, BLOCO.maxX, VIADUTO_Z.de - 1, VIADUTO_Z.ate + 1), tipo: 'terra' },
+    // pátio do posto
+    { box: b(8, 30, 25.3, 34.5), tipo: 'cimento' },
+  ],
+  predios: [
+    { box: b(BLOCO.minX, BLOCO.maxX, VIADUTO_Z.de, VIADUTO_Z.ate), elevacao: VIADUTO_ALTURA, altura: VIADUTO_ALTURA + 1.2, cor: '#9c9a94', nome: 'CONTORNO', frente: 'sul', placaCor: '#1f6b3a' },
+    // pilares, fora da alça
+    ...[-24, -12, 14, 26].map((x) => ({ box: b(x - 0.7, x + 0.7, -16.2, -14.8), altura: VIADUTO_ALTURA, cor: '#8f8d87' })),
+    // posto do outro lado da rua: loja e cobertura das bombas
+    { box: b(22, 30, 27, 34.5), altura: 3.2, cor: '#e8e4d8', nome: 'POSTO CONTORNO', frente: 'oeste', placaCor: '#c0392b' },
+    { box: b(9, 20, 27, 33), elevacao: 4.2, altura: 4.7, cor: '#f2f0ea' },
+    // casas
+    { box: b(BLOCO.minX, -16, 26, 34.5), altura: 3.2, cor: '#a7b6bf' },
+    { box: b(-15.6, -2.4, 26, 34.5), altura: 3.4, cor: '#c9b79a' },
+    { box: b(BLOCO.minX, -14, -5, 5), altura: 3.2, cor: '#d6b48c' },
+    { box: b(14, 30, -5, 5), altura: 3.4, cor: '#b9a98f' },
+  ],
+  muros: [
+    // muros pichados embaixo do viaduto
+    { box: b(-30, -20, -19, -18.6), altura: 2.2, cor: '#6c5a8a' },
+    { box: b(16, 30, -19, -18.6), altura: 2.2, cor: '#3f7a6a' },
+  ],
+  objetos: [
+    ...postesDaRua([-26, -10, 14]),
+    { tipo: 'bomba', x: 12, z: 30 },
+    { tipo: 'bomba', x: 17, z: 30 },
+    { tipo: 'cone', x: -8, z: -12.5 },
+    { tipo: 'cone', x: -6.5, z: -12.5 },
+    { tipo: 'pneus', x: 20, z: -16 },
+    { tipo: 'carcaca', x: -18, z: -14, rot: 1.4, cor: '#5a4a3a' },
+    { tipo: 'arvore', x: -26, z: -25 },
+    { tipo: 'arvore', x: -10, z: -25 },
+    { tipo: 'arvore', x: 16, z: -25 },
+    { tipo: 'arvore', x: 28, z: -25 },
+    { tipo: 'arvore', x: -6, z: 0 },
+  ],
+  estacionados: estacionadosDaRua(91, [[-3, 9]], [[7, 31]]),
+  // via expressa em cima do viaduto
+  faixas: [
+    { z: -17.8, sentido: -1, y: VIADUTO_ALTURA + 1.2 },
+    { z: -13.2, sentido: 1, y: VIADUTO_ALTURA + 1.2 },
+  ],
+  entrada: { x: 10, z: 9.6 },
 };
 
 export const ENTORNOS: Record<string, Entorno> = {
@@ -241,6 +551,11 @@ export const ENTORNOS: Record<string, Entorno> = {
   mercado: MERCADO,
   edificios: EDIFICIOS,
   borracharia: BORRACHARIA,
+  'ferro-velho': FERRO_VELHO,
+  praca: PRACA,
+  industrial: INDUSTRIAL,
+  delegacia: DELEGACIA,
+  viaduto: VIADUTO,
 };
 
 // ------------------------------------------------------------ Bordas
@@ -282,7 +597,8 @@ export function aberturasFechadas(id: string) {
   if (!def) return [];
   return DIRECOES.flatMap((dir) => {
     const v = vizinho(id, dir);
-    if (v?.pronto) return [];
+    // para fora da grade não tem cavalete: a rua continua e o trânsito vem de lá
+    if (!v || v.pronto) return [];
     return def.aberturas[dir].map((a) => ({ dir, ...a }));
   });
 }
@@ -299,6 +615,11 @@ export const TAMANHO_OBJETO: Record<TipoObjeto, [number, number] | null> = {
   barril: [0.6, 0.6],
   banco: [1.6, 0.6],
   lixeira: [0.5, 0.5],
+  pilha: [4.4, 2],
+  chafariz: [2.6, 2.6],
+  cone: [0.4, 0.4],
+  bomba: [0.8, 0.6],
+  container: [6, 2.5],
 };
 
 function caixaDoObjeto(o: Objeto): Box | null {
@@ -307,8 +628,8 @@ function caixaDoObjeto(o: Objeto): Box | null {
   const rot = o.rot ?? 0;
   const c = Math.abs(Math.cos(rot));
   const s = Math.abs(Math.sin(rot));
-  // carcaça: o comprimento fica em z quando rot = 0, como os carros
-  const [w, d] = o.tipo === 'carcaca' ? [t[1], t[0]] : t;
+  // carcaça e pilha: o comprimento fica em z quando rot = 0, como os carros
+  const [w, d] = o.tipo === 'carcaca' || o.tipo === 'pilha' ? [t[1], t[0]] : t;
   const hw = (w * c + d * s) / 2;
   const hd = (w * s + d * c) / 2;
   return b(o.x - hw, o.x + hw, o.z - hd, o.z + hd);
@@ -318,10 +639,22 @@ function caixaDoObjeto(o: Objeto): Box | null {
 export function collidersDoEntorno(id: string, e: Entorno | undefined = ENTORNOS[id]): Box[] {
   const caixas: Box[] = murosDeBorda(id).map((m) => m.box);
   if (!e) return caixas;
-  caixas.push(...e.predios.map((p) => p.box), ...e.muros.map((m) => m.box));
+  caixas.push(...e.predios.filter((p) => !p.elevacao).map((p) => p.box), ...e.muros.map((m) => m.box));
   for (const o of e.objetos) {
     const c = caixaDoObjeto(o);
     if (c) caixas.push(c);
   }
+  caixas.push(...e.estacionados.map(caixaDoCarro));
   return caixas;
+}
+
+/** Caixa no chão de um carro parado. */
+export function caixaDoCarro(c: Estacionado): Box {
+  const len = CARS_BY_ID[c.carId]?.comprimento ?? 4.2;
+  const wid = 1.8;
+  const cs = Math.abs(Math.cos(c.rot));
+  const sn = Math.abs(Math.sin(c.rot));
+  const hw = ((wid * cs + len * sn) / 2) * 0.95;
+  const hd = ((wid * sn + len * cs) / 2) * 0.95;
+  return b(c.x - hw, c.x + hw, c.z - hd, c.z + hd);
 }

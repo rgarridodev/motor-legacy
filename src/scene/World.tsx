@@ -7,6 +7,7 @@ import { CARS_BY_ID, PROJECT_CAR, projectStats } from '../game/data';
 import { CarModel } from './CarModel';
 import { BlocoAtual } from './Garage';
 import { InteractMarker, Player } from './Player';
+import { Transito } from './Transito';
 
 function GameClock() {
   useFrame((_, dt) => useGame.getState().tick(Math.min(dt, 0.1)));
@@ -73,6 +74,7 @@ export function World() {
     <>
       <GameClock />
       <BlocoAtual />
+      <Transito />
       {area === 'oficina' && <ClientCars />}
       {area === 'oficina' && <ProjectCar />}
       <Player />

@@ -101,8 +101,11 @@ function Placa({ p }: { p: Predio & { nome: string } }) {
 function PlacaNaFace({ p, frente }: { p: Predio & { nome: string }; frente: 'norte' | 'sul' | 'leste' | 'oeste' }) {
   const tex = usePlaca(p.nome, p.placaCor ?? '#16181c');
   const [w, d] = tam(p.box);
-  const largura = Math.min((frente === 'norte' || frente === 'sul' ? w : d) * 0.8, 9);
-  const y = Math.min(p.altura - 0.6, 3.4);
+  const base = p.elevacao ?? 0;
+  const alturaPeca = p.altura - base;
+  // na peça suspensa (viaduto), a placa fica no meio da espessura e não passa dela
+  const largura = Math.min((frente === 'norte' || frente === 'sul' ? w : d) * 0.8, 9, base ? (alturaPeca * 0.9) / 0.1875 : 99);
+  const y = base ? alturaPeca / 2 : Math.min(p.altura - 0.6, 3.4);
   const pos: [number, number, number] = frente === 'sul' ? [0, y, d / 2 + 0.03] : frente === 'norte' ? [0, y, -d / 2 - 0.03]
     : frente === 'leste' ? [w / 2 + 0.03, y, 0] : [-w / 2 - 0.03, y, 0];
   const rot = frente === 'sul' ? 0 : frente === 'norte' ? Math.PI : frente === 'leste' ? Math.PI / 2 : -Math.PI / 2;
@@ -114,28 +117,30 @@ function PlacaNaFace({ p, frente }: { p: Predio & { nome: string }; frente: 'nor
   );
 }
 
-/** Prédio: caixa com placa. Os altos ficam transparentes quando tapam o mecânico. */
+/** Prédio: caixa com placa. Os altos (e os suspensos) ficam transparentes quando tapam o mecânico. */
 function PredioMesh({ p }: { p: Predio }) {
   const [cx, cz] = centro(p.box);
   const [w, d] = tam(p.box);
   const mat = useRef<THREE.MeshStandardMaterial>(null);
-  const alto = p.altura > 5;
+  const base = p.elevacao ?? 0;
+  const h = p.altura - base;
+  const alto = p.altura > 5 || base > 0;
   const camera = useThree((st) => st.camera);
   const olho = useRef(new THREE.Vector3());
   useFrame((_, dt) => {
     if (!alto || !mat.current) return;
     // tapa o mecânico se a linha entre a câmera e ele atravessa o prédio
     olho.current.set(playerPos.x, 1, playerPos.z);
-    const tapa = cruzaCaixa(olho.current, camera.position, [p.box.minX, 0, p.box.minZ], [p.box.maxX, p.altura, p.box.maxZ]);
+    const tapa = cruzaCaixa(olho.current, camera.position, [p.box.minX, base, p.box.minZ], [p.box.maxX, p.altura, p.box.maxZ]);
     const alvo = tapa ? 0.3 : 1;
     mat.current.opacity += (alvo - mat.current.opacity) * Math.min(1, dt * 8);
     mat.current.depthWrite = mat.current.opacity > 0.95;
   });
-  const andares = alto ? Math.floor(p.altura / 3) : 0;
+  const andares = alto && !base ? Math.floor(p.altura / 3) : 0;
   return (
-    <group position={[cx, 0, cz]}>
-      <mesh position={[0, p.altura / 2, 0]} castShadow receiveShadow>
-        <boxGeometry args={[w, p.altura, d]} />
+    <group position={[cx, base, cz]}>
+      <mesh position={[0, h / 2, 0]} castShadow receiveShadow>
+        <boxGeometry args={[w, h, d]} />
         <meshStandardMaterial ref={mat} color={p.cor} roughness={0.95} transparent={alto} />
       </mesh>
       {/* faixa escura na base e linhas dos andares, na fachada da frente */}
@@ -208,6 +213,56 @@ function ObjetoMesh({ o, noite }: { o: Objeto; noite: number }) {
       );
     case 'lixeira':
       return <mesh position={[o.x, 0.45, o.z]} castShadow><cylinderGeometry args={[0.22, 0.2, 0.9, 10]} /><meshStandardMaterial color="#3d8b4f" /></mesh>;
+    case 'pilha':
+      // carcaças empilhadas, cada uma um pouco torta
+      return (
+        <group position={[o.x, 0, o.z]} rotation={[0, rot, 0]}>
+          {[['#6f6a5a', 0], ['#8a5a3a', 0.12], ['#5a6a7a', -0.08]].map(([cor, giro], i) => (
+            <group key={i} position={[0, i * 0.95, 0]} rotation={[0, giro as number, i === 2 ? 0.05 : 0]}>
+              <mesh position={[0, 0.45, 0]} castShadow><boxGeometry args={[1.8, 0.6, 4.2]} /><meshStandardMaterial color={cor as string} roughness={0.95} /></mesh>
+              <mesh position={[0, 0.85, -0.2]} castShadow><boxGeometry args={[1.5, 0.3, 1.9]} /><meshStandardMaterial color={cor as string} roughness={0.95} /></mesh>
+            </group>
+          ))}
+        </group>
+      );
+    case 'chafariz':
+      return (
+        <group position={[o.x, 0, o.z]}>
+          {/* borda de pedra e a água por dentro, um pouco abaixo da borda */}
+          <mesh position={[0, 0.3, 0]} castShadow receiveShadow><cylinderGeometry args={[1.3, 1.35, 0.6, 28, 1, true]} /><meshStandardMaterial color="#b8b0a2" roughness={0.9} side={THREE.DoubleSide} /></mesh>
+          <mesh position={[0, 0.6, 0]} rotation={[-Math.PI / 2, 0, 0]}><ringGeometry args={[1.12, 1.3, 28]} /><meshStandardMaterial color="#c9c2b4" roughness={0.9} /></mesh>
+          <mesh position={[0, 0.5, 0]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[1.25, 28]} /><meshStandardMaterial color="#4f8fb8" metalness={0.2} roughness={0.15} /></mesh>
+          <mesh position={[0, 1.1, 0]} castShadow><cylinderGeometry args={[0.16, 0.22, 1.2, 12]} /><meshStandardMaterial color="#b8b0a2" /></mesh>
+          <mesh position={[0, 1.7, 0]}><cylinderGeometry args={[0.45, 0.2, 0.18, 16]} /><meshStandardMaterial color="#b8b0a2" /></mesh>
+        </group>
+      );
+    case 'cone':
+      return (
+        <group position={[o.x, 0, o.z]}>
+          <mesh position={[0, 0.03, 0]}><boxGeometry args={[0.4, 0.06, 0.4]} /><meshStandardMaterial color="#d9531e" /></mesh>
+          <mesh position={[0, 0.36, 0]} castShadow><coneGeometry args={[0.16, 0.66, 14]} /><meshStandardMaterial color="#f06a26" /></mesh>
+          <mesh position={[0, 0.4, 0]}><cylinderGeometry args={[0.1, 0.12, 0.1, 14]} /><meshStandardMaterial color="#f2f2f2" /></mesh>
+        </group>
+      );
+    case 'bomba':
+      return (
+        <group position={[o.x, 0, o.z]} rotation={[0, rot, 0]}>
+          <mesh position={[0, 0.08, 0]}><boxGeometry args={[1.2, 0.16, 0.9]} /><meshStandardMaterial color="#c9c4b8" /></mesh>
+          <mesh position={[0, 0.9, 0]} castShadow><boxGeometry args={[0.7, 1.5, 0.45]} /><meshStandardMaterial color="#c0392b" /></mesh>
+          <mesh position={[0, 1.15, 0.231]}><planeGeometry args={[0.45, 0.3]} /><meshStandardMaterial color="#102016" emissive="#7affb0" emissiveIntensity={0.5} /></mesh>
+          {/* colunas da cobertura */}
+          <mesh position={[0, 2.85, 0]}><boxGeometry args={[0.16, 2.7, 0.16]} /><meshStandardMaterial color="#e8e4d8" /></mesh>
+        </group>
+      );
+    case 'container':
+      return (
+        <group position={[o.x, 0, o.z]} rotation={[0, rot, 0]}>
+          <mesh position={[0, 1.3, 0]} castShadow receiveShadow><boxGeometry args={[6, 2.6, 2.5]} /><meshStandardMaterial color={o.cor ?? '#2f6fb0'} roughness={0.8} /></mesh>
+          {Array.from({ length: 11 }, (_, i) => (
+            <mesh key={i} position={[-2.75 + i * 0.55, 1.3, 1.26]}><boxGeometry args={[0.08, 2.4, 0.04]} /><meshStandardMaterial color="#000000" transparent opacity={0.18} /></mesh>
+          ))}
+        </group>
+      );
   }
 }
 
