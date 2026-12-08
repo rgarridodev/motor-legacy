@@ -1,8 +1,8 @@
 # Motor Legacy
 
-RPG 3D de oficina mecânica que roda no navegador. Você herda a oficina do avô, conserta os carros dos moradores do bairro, sobe de nível nas habilidades e vai montando o seu carro-projeto, um Opalus SS 4.1 '79.
+RPG 3D de oficina mecânica. Você herda a oficina do avô, conserta os carros dos moradores do bairro, sobe de nível nas habilidades e vai montando o seu carro-projeto.
 
-Projeto pessoal, feito com **React, TypeScript e Three.js** e desenvolvido com o **Claude Code**.
+Projeto pessoal, feito com **React, TypeScript e Three.js** e desenvolvido junto com o **Claude Code**.
 
 ## O que tem no jogo
 
