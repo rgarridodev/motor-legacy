@@ -25,4 +25,8 @@ dist-ssr
 
 # Segredos
 .env
-.env.*
+.env*
+.vercel
+
+# Cópias locais dos modelos
+backup/
